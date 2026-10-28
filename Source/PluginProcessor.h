@@ -156,6 +156,7 @@ public:
         // loudness meters
         std::atomic<int>      loudTarget      { 3 };            // 0 off, 1 -23, 2 -16, 3 -14, 4 -11, 5 -9 LUFS
         std::atomic<int>      loudRange       { 0 };            // 0 = -60...0, 1 = -45...-5, 2 = -36...-6
+        std::atomic<int>      loudMode        { 0 };            // 0 LUFS, 1 RMS, 2 True Peak
         std::atomic<int>      loudScheme      { 0 };            // 0 classic, 1 neon, 2 sunset, 3 custom
         std::atomic<uint32_t> loudColourLow   { 0xff3aa0ff };   // custom: below the target
         std::atomic<uint32_t> loudColourTarget{ 0xff3ddc84 };   // custom: on the target

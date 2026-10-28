@@ -153,6 +153,45 @@ public:
     }
 };
 
+// Small round gear in the corner of a card: opens the settings of that card only
+class CardGear : public juce::Button
+{
+public:
+    CardGear() : juce::Button ("Card settings") {}
+
+    void paintButton (juce::Graphics& g, bool isMouseOver, bool isButtonDown) override
+    {
+        const auto b = getLocalBounds().toFloat().reduced (1.0f);
+        const bool on = getToggleState();
+
+        auto bg = on ? juce::Colour (0xff3a4654) : juce::Colour (0xff12161b);
+        if (isMouseOver) bg = bg.brighter (0.15f);
+        if (isButtonDown) bg = bg.brighter (0.1f);
+
+        g.setColour (bg.withAlpha (0.92f));
+        g.fillEllipse (b);
+        g.setColour (juce::Colours::white.withAlpha (on || isMouseOver ? 0.35f : 0.18f));
+        g.drawEllipse (b, 1.0f);
+
+        const float r = b.getWidth() * 0.30f;
+        const float cx = b.getCentreX(), cy = b.getCentreY();
+
+        g.setColour (juce::Colours::white.withAlpha (isMouseOver || on ? 0.95f : 0.7f));
+        g.fillEllipse (cx - r * 0.72f, cy - r * 0.72f, r * 1.44f, r * 1.44f);
+
+        for (int i = 0; i < 8; ++i)
+        {
+            juce::Path tooth;
+            tooth.addRectangle (-r * 0.2f, -r, r * 0.4f, r * 0.5f);
+            g.fillPath (tooth, juce::AffineTransform::rotation ((float) i * juce::MathConstants<float>::pi / 4.0f)
+                                   .translated (cx, cy));
+        }
+
+        g.setColour (bg);
+        g.fillEllipse (cx - r * 0.3f, cy - r * 0.3f, r * 0.6f, r * 0.6f);
+    }
+};
+
 // Small rounded on/off button used in the header to show or hide a section
 class PillToggle : public juce::Button
 {
@@ -198,6 +237,7 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     static constexpr int maxFftSize = ParallaxProcessor::maxFftSize;
@@ -247,9 +287,13 @@ private:
     void drawCorrelation (juce::Graphics& g, juce::Rectangle<float> area);
 
     juce::Colour corrColourFor (float correlationValue) const;
-    juce::Colour loudColourFor (float lufs) const;
+    juce::Colour loudColourFor (float level, float referenceOverride = 1000.0f) const;
+    void updateLoudnessControls();
     void enforceScopeColours();
     void updatePanelVisibility();
+    void openSection (int page);
+    void closePanel();
+    void updateGearButtons();
 
     ParallaxProcessor& audioProcessor;
 
@@ -296,12 +340,17 @@ private:
     float shownMomentary = -120.0f, shownShort = -120.0f;
     float maxMomentary = -120.0f;
     int maxMomentaryHold = 0;
+    int loudModeShown = -1;
 
     // goniometer and correlation
     juce::Image gonioImage;
     float corrShown = 1.0f;
     float corrMinHold = 1.0f;
     int corrMinFrames = 0;
+    static constexpr int corrHistorySize = 300;           // 30 s at 10 values per second
+    std::array<float, corrHistorySize> corrHistory {};
+    int corrHistoryCount = 0;
+    int corrHistoryTick = 0;
 
     // header: show / hide sections
     PillToggle spectrogramPill { juce::String ("Spectrogram") };
@@ -316,6 +365,7 @@ private:
     GearButton settingsButton;
     juce::TextButton tabLook, tabSpectro, tabScope, tabPhase, tabAnalyzer, tabLoudness;
     juce::TextButton resetLoudnessButton { "Reset" };
+    juce::TextButton loudModeButtons[3];
     int panelPage = 0;
 
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
@@ -325,10 +375,11 @@ private:
                    anaSmoothBox, anaPeakBox, anaFillBox, loudTargetBox, loudRangeBox, loudSchemeBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
-    juce::Slider thicknessSlider, scopeOffsetSlider;
+    juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider;
+    CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearLoudness;
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
-    std::array<juce::Rectangle<int>, 31> labelRects;
-    std::array<juce::String, 31> labelTexts;
+    struct PanelLabel { juce::String text; juce::Rectangle<int> rect; int page; };
+    std::vector<PanelLabel> panelLabels;
 
     // mouse position
     juce::Point<float> hoverPos;

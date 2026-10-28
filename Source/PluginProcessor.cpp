@@ -178,6 +178,7 @@ void ParallaxProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("anaColour",            juce::Colour (settings.anaColour.load()).toString());
     xml.setAttribute ("loudTarget",           settings.loudTarget.load());
     xml.setAttribute ("loudRange",            settings.loudRange.load());
+    xml.setAttribute ("loudMode",             settings.loudMode.load());
     xml.setAttribute ("loudScheme",           settings.loudScheme.load());
     xml.setAttribute ("loudColourLow",        juce::Colour (settings.loudColourLow.load()).toString());
     xml.setAttribute ("loudColourTarget",     juce::Colour (settings.loudColourTarget.load()).toString());
@@ -233,6 +234,7 @@ void ParallaxProcessor::setStateInformation (const void* data, int sizeInBytes)
             settings.anaColour           = colourOf ("anaColour", "ff35e0c2");
             settings.loudTarget          = xml->getIntAttribute ("loudTarget", 3);
             settings.loudRange           = xml->getIntAttribute ("loudRange", 0);
+            settings.loudMode            = juce::jlimit (0, 2, xml->getIntAttribute ("loudMode", 0));
             settings.loudScheme          = xml->getIntAttribute ("loudScheme", 0);
             settings.loudColourLow       = colourOf ("loudColourLow", "ff3aa0ff");
             settings.loudColourTarget    = colourOf ("loudColourTarget", "ff3ddc84");

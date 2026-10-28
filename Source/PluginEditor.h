@@ -183,13 +183,13 @@ public:
     }
 };
 
-// Visual part: spectrogram, scope, goniometer + correlation meter and the settings panel.
-class SpectrumAnalyzerEditor : public juce::AudioProcessorEditor,
+// Visual part of Mugen Parallax: spectrogram, scope, goniometer + correlation meter and the settings panel.
+class ParallaxEditor : public juce::AudioProcessorEditor,
                                private juce::Timer
 {
 public:
-    explicit SpectrumAnalyzerEditor (SpectrumAnalyzerProcessor&);
-    ~SpectrumAnalyzerEditor() override;
+    explicit ParallaxEditor (ParallaxProcessor&);
+    ~ParallaxEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -199,13 +199,13 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
 private:
-    static constexpr int maxFftSize = SpectrumAnalyzerProcessor::maxFftSize;
+    static constexpr int maxFftSize = ParallaxProcessor::maxFftSize;
     static constexpr int maxBins = maxFftSize / 2;
     static constexpr int spectrogramCols = 1024;       // history kept (columns)
     static constexpr int spectrogramRows = 512;        // frequency resolution of the picture
     static constexpr int gonioSize = 320;              // goniometer picture (pixels)
     using Spectrum = std::array<float, maxBins>;
-    using ScopeBuffer = std::array<float, SpectrumAnalyzerProcessor::scopeRingSize / 2>;
+    using ScopeBuffer = std::array<float, ParallaxProcessor::scopeRingSize / 2>;
 
     void timerCallback() override;
     void rebuildFft (int newSize);
@@ -213,6 +213,7 @@ private:
     void addSpectrogramColumn();
     void rebuildColourLut();
     void repaintSpectrogramFromLevels();
+    float displayValue (int col, int row, float displayMinDb) const;
     void updateScope();
     void updateGoniometer();
     float levelAt (const Spectrum& data, float f0, float f1, float binHz) const;
@@ -238,7 +239,7 @@ private:
     void enforceScopeColours();
     void updatePanelVisibility();
 
-    SpectrumAnalyzerProcessor& audioProcessor;
+    ParallaxProcessor& audioProcessor;
 
     // analysis (size changes with the "FFT size" setting)
     int fftSize = 4096;
@@ -260,6 +261,8 @@ private:
     int lutMap = -1;
     juce::uint32 lutCustom = 0;
     int lutRange = -1;
+    int lutFloor = -1;
+    int lutSharp = -1;
 
     // scope: input (bass) and sidechain (kick)
     ScopeBuffer scopeData {}, scopeDataSide {};
@@ -286,14 +289,14 @@ private:
     int panelPage = 0;
 
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
-                   channelsBox, fftBox, speedBox, rangeBox, tiltBox,
+                   floorBox, sharpnessBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox,
                    gonioStyleBox, gonioGainBox, corrSpeedBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio;
     juce::Slider thicknessSlider;
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
-    std::array<juce::Rectangle<int>, 18> labelRects;
-    std::array<juce::String, 18> labelTexts;
+    std::array<juce::Rectangle<int>, 19> labelRects;
+    std::array<juce::String, 19> labelTexts;
 
     // mouse position
     juce::Point<float> hoverPos;
@@ -304,5 +307,5 @@ private:
     float lastReadoutX = -1.0f;
     int readoutTick = 0;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpectrumAnalyzerEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParallaxEditor)
 };

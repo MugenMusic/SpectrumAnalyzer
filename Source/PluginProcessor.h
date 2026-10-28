@@ -52,7 +52,7 @@ struct HostInfo
 
 // Audio part: receives the sound (and the sidechain), keeps the latest samples, measures the
 // stereo correlation and lets the sound pass untouched.
-class SpectrumAnalyzerProcessor : public juce::AudioProcessor
+class ParallaxProcessor : public juce::AudioProcessor
 {
 public:
     static constexpr int maxFftOrder = 14;                 // largest analysis: 2^14 = 16384 samples
@@ -62,8 +62,8 @@ public:
     static constexpr int numScopeFilters = 5;
     static constexpr float scopeCutoffs[numScopeFilters] = { 100.0f, 150.0f, 200.0f, 300.0f, 500.0f };
 
-    SpectrumAnalyzerProcessor();
-    ~SpectrumAnalyzerProcessor() override = default;
+    ParallaxProcessor();
+    ~ParallaxProcessor() override = default;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -73,7 +73,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Spectrum Analyzer"; }
+    const juce::String getName() const override { return "Mugen Parallax"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -130,11 +130,12 @@ public:
         std::atomic<int>      colourMap       { 0 };            // 0 magma, 1 inferno, 2 viridis, 3 plasma, 4 ice,
                                                                 // 5 fire, 6 rainbow, 7 grayscale, 8 custom
         std::atomic<uint32_t> customColour    { 0xff35e0c2 };
-        std::atomic<int>      background      { 0 };            // 0..3
+        std::atomic<int>      background      { 1 };            // 0 graphite, 1 pure black, 2 midnight blue, 3 dark purple
         std::atomic<float>    lineThickness   { 1.6f };
 
         // spectrogram
-        std::atomic<int>      channelMode     { 0 };            // 0 = mix, 1 = left, 2 = right, 3 = side
+        std::atomic<int>      floorStyle      { 1 };            // 0 = colour map, 1 = pure black where there is no sound
+        std::atomic<int>      sharpness       { 1 };            // 0 = off, 1 = soft, 2 = medium, 3 = crisp
         std::atomic<int>      fftSizeIndex    { 1 };            // 0..3 = 2048, 4096, 8192, 16384
         std::atomic<int>      speed           { 1 };            // scroll: 0 = slow, 1 = medium, 2 = fast
         std::atomic<int>      range           { 1 };            // 0 = 60 dB, 1 = 90 dB, 2 = 120 dB
@@ -179,5 +180,5 @@ private:
     // correlation (audio thread only): running averages of L*L, R*R and L*R
     double corrLL = 0.0, corrRR = 0.0, corrLR = 0.0;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpectrumAnalyzerProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParallaxProcessor)
 };

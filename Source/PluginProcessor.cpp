@@ -1,7 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-SpectrumAnalyzerProcessor::SpectrumAnalyzerProcessor()
+ParallaxProcessor::ParallaxProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",     juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output",    juce::AudioChannelSet::stereo(), true)
@@ -17,7 +17,7 @@ SpectrumAnalyzerProcessor::SpectrumAnalyzerProcessor()
         s.store (0.0f);
 }
 
-void SpectrumAnalyzerProcessor::prepareToPlay (double sampleRate, int)
+void ParallaxProcessor::prepareToPlay (double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     scopeDecimation = juce::jmax (1, (int) std::lround (sampleRate / 6000.0));   // scope runs at about 6 kHz
@@ -32,7 +32,7 @@ void SpectrumAnalyzerProcessor::prepareToPlay (double sampleRate, int)
     corrLL = corrRR = corrLR = 0.0;
 }
 
-bool SpectrumAnalyzerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool ParallaxProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto mainOut = layouts.getMainOutputChannelSet();
     if (mainOut != juce::AudioChannelSet::mono() && mainOut != juce::AudioChannelSet::stereo())
@@ -48,7 +48,7 @@ bool SpectrumAnalyzerProcessor::isBusesLayoutSupported (const BusesLayout& layou
         || sidechain == juce::AudioChannelSet::stereo();
 }
 
-void SpectrumAnalyzerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -186,7 +186,7 @@ void SpectrumAnalyzerProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         correlation.store ((float) juce::jlimit (-1.0, 1.0, corrLR / denominator), std::memory_order_relaxed);
 }
 
-void SpectrumAnalyzerProcessor::copyLatestSamples (float* destination, int channel, int count, int offset) const
+void ParallaxProcessor::copyLatestSamples (float* destination, int channel, int count, int offset) const
 {
     const auto& ring = (channel == 0) ? ringL : ringR;
     const int64_t end = absWrite.load (std::memory_order_acquire) - offset;
@@ -196,9 +196,9 @@ void SpectrumAnalyzerProcessor::copyLatestSamples (float* destination, int chann
                              .load (std::memory_order_relaxed);
 }
 
-void SpectrumAnalyzerProcessor::getStateInformation (juce::MemoryBlock& destData)
+void ParallaxProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    juce::XmlElement xml ("MugenSpectrumSettings");
+    juce::XmlElement xml ("MugenParallaxSettings");
     xml.setAttribute ("showSpectrogram",      settings.showSpectrogram.load() ? 1 : 0);
     xml.setAttribute ("showScope",            settings.showScope.load() ? 1 : 0);
     xml.setAttribute ("showPhase",            settings.showPhase.load() ? 1 : 0);
@@ -206,7 +206,8 @@ void SpectrumAnalyzerProcessor::getStateInformation (juce::MemoryBlock& destData
     xml.setAttribute ("customColour",         juce::Colour (settings.customColour.load()).toString());
     xml.setAttribute ("background",           settings.background.load());
     xml.setAttribute ("lineThickness",        (double) settings.lineThickness.load());
-    xml.setAttribute ("channelMode",          settings.channelMode.load());
+    xml.setAttribute ("floorStyle",           settings.floorStyle.load());
+    xml.setAttribute ("sharpness",            settings.sharpness.load());
     xml.setAttribute ("fftSizeIndex",         settings.fftSizeIndex.load());
     xml.setAttribute ("speed",                settings.speed.load());
     xml.setAttribute ("range",                settings.range.load());
@@ -225,11 +226,11 @@ void SpectrumAnalyzerProcessor::getStateInformation (juce::MemoryBlock& destData
     copyXmlToBinary (xml, destData);
 }
 
-void SpectrumAnalyzerProcessor::setStateInformation (const void* data, int sizeInBytes)
+void ParallaxProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
     {
-        if (xml->hasTagName ("MugenSpectrumSettings"))
+        if (xml->hasTagName ("MugenParallaxSettings"))
         {
             auto colourOf = [&] (const char* name, const char* fallback)
             {
@@ -241,9 +242,10 @@ void SpectrumAnalyzerProcessor::setStateInformation (const void* data, int sizeI
             settings.showPhase           = xml->getIntAttribute ("showPhase", 1) != 0;
             settings.colourMap           = xml->getIntAttribute ("colourMap", 0);
             settings.customColour        = colourOf ("customColour", "ff35e0c2");
-            settings.background          = xml->getIntAttribute ("background", 0);
+            settings.background          = xml->getIntAttribute ("background", 1);
             settings.lineThickness       = (float) xml->getDoubleAttribute ("lineThickness", 1.6);
-            settings.channelMode         = xml->getIntAttribute ("channelMode", 0);
+            settings.floorStyle          = xml->getIntAttribute ("floorStyle", 1);
+            settings.sharpness           = xml->getIntAttribute ("sharpness", 1);
             settings.fftSizeIndex        = xml->getIntAttribute ("fftSizeIndex", 1);
             settings.speed               = xml->getIntAttribute ("speed", 1);
             settings.range               = xml->getIntAttribute ("range", 1);
@@ -263,12 +265,12 @@ void SpectrumAnalyzerProcessor::setStateInformation (const void* data, int sizeI
     }
 }
 
-juce::AudioProcessorEditor* SpectrumAnalyzerProcessor::createEditor()
+juce::AudioProcessorEditor* ParallaxProcessor::createEditor()
 {
-    return new SpectrumAnalyzerEditor (*this);
+    return new ParallaxEditor (*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new SpectrumAnalyzerProcessor();
+    return new ParallaxProcessor();
 }

@@ -21,6 +21,7 @@ void ParallaxProcessor::prepareToPlay (double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     corrLL = corrRR = corrLR = 0.0;
+    loudness.prepare (sampleRate);
 }
 
 bool ParallaxProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -140,6 +141,12 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         scopeRingSide[slot].store (sidechainOn ? 0.5f * (sideLeft[i] + sideRight[i]) : 0.0f, std::memory_order_relaxed);
     }
 
+    // loudness (LUFS): the main input only, mono counts as one channel
+    {
+        const float* loudnessChannels[2] = { left, right };
+        loudness.process (loudnessChannels, numChannels > 1 ? 2 : 1, numSamples);
+    }
+
     absWrite.store (absStart + numSamples, std::memory_order_release);
 
     const double denominator = std::sqrt (corrLL * corrRR);
@@ -163,6 +170,18 @@ void ParallaxProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("showSpectrogram",      settings.showSpectrogram.load() ? 1 : 0);
     xml.setAttribute ("showScope",            settings.showScope.load() ? 1 : 0);
     xml.setAttribute ("showPhase",            settings.showPhase.load() ? 1 : 0);
+    xml.setAttribute ("showAnalyzer",         settings.showAnalyzer.load() ? 1 : 0);
+    xml.setAttribute ("showLoudness",         settings.showLoudness.load() ? 1 : 0);
+    xml.setAttribute ("anaSmoothing",         settings.anaSmoothing.load());
+    xml.setAttribute ("anaPeak",              settings.anaPeak.load());
+    xml.setAttribute ("anaFill",              settings.anaFill.load());
+    xml.setAttribute ("anaColour",            juce::Colour (settings.anaColour.load()).toString());
+    xml.setAttribute ("loudTarget",           settings.loudTarget.load());
+    xml.setAttribute ("loudRange",            settings.loudRange.load());
+    xml.setAttribute ("loudScheme",           settings.loudScheme.load());
+    xml.setAttribute ("loudColourLow",        juce::Colour (settings.loudColourLow.load()).toString());
+    xml.setAttribute ("loudColourTarget",     juce::Colour (settings.loudColourTarget.load()).toString());
+    xml.setAttribute ("loudColourOver",       juce::Colour (settings.loudColourOver.load()).toString());
     xml.setAttribute ("colourMap",            settings.colourMap.load());
     xml.setAttribute ("customColour",         juce::Colour (settings.customColour.load()).toString());
     xml.setAttribute ("background",           settings.background.load());
@@ -206,6 +225,18 @@ void ParallaxProcessor::setStateInformation (const void* data, int sizeInBytes)
             settings.showSpectrogram     = xml->getIntAttribute ("showSpectrogram", 1) != 0;
             settings.showScope           = xml->getIntAttribute ("showScope", 0) != 0;
             settings.showPhase           = xml->getIntAttribute ("showPhase", 1) != 0;
+            settings.showAnalyzer        = xml->getIntAttribute ("showAnalyzer", 1) != 0;
+            settings.showLoudness        = xml->getIntAttribute ("showLoudness", 1) != 0;
+            settings.anaSmoothing        = xml->getIntAttribute ("anaSmoothing", 2);
+            settings.anaPeak             = xml->getIntAttribute ("anaPeak", 1);
+            settings.anaFill             = xml->getIntAttribute ("anaFill", 1);
+            settings.anaColour           = colourOf ("anaColour", "ff35e0c2");
+            settings.loudTarget          = xml->getIntAttribute ("loudTarget", 3);
+            settings.loudRange           = xml->getIntAttribute ("loudRange", 0);
+            settings.loudScheme          = xml->getIntAttribute ("loudScheme", 0);
+            settings.loudColourLow       = colourOf ("loudColourLow", "ff3aa0ff");
+            settings.loudColourTarget    = colourOf ("loudColourTarget", "ff3ddc84");
+            settings.loudColourOver      = colourOf ("loudColourOver", "ffff4d4d");
             settings.colourMap           = xml->getIntAttribute ("colourMap", 0);
             settings.customColour        = colourOf ("customColour", "ff35e0c2");
             settings.background          = xml->getIntAttribute ("background", 1);

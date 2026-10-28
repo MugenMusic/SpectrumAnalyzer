@@ -197,12 +197,14 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
     static constexpr int maxFftSize = ParallaxProcessor::maxFftSize;
     static constexpr int maxBins = maxFftSize / 2;
     static constexpr int spectrogramCols = 1024;       // history kept (columns)
     static constexpr int spectrogramRows = 512;        // frequency resolution of the picture
+    static constexpr int anaPoints = 720;              // points of the analyzer curve
     static constexpr int gonioSize = 320;              // goniometer picture (pixels)
     using Spectrum = std::array<float, maxBins>;
     static constexpr int scopeMaxPoints = 1 << 16;     // points kept for drawing the scope
@@ -216,6 +218,7 @@ private:
     void repaintSpectrogramFromLevels();
     float displayValue (int col, int row, float displayMinDb) const;
     void updateScope();
+    void updateAnalyzer();
     void updateGoniometer();
     float levelAt (const Spectrum& data, float f0, float f1, float binHz) const;
     juce::ColourGradient makeColourMapGradient (juce::Rectangle<float> area, float alpha) const;
@@ -223,9 +226,13 @@ private:
     // layout (spectrogram, scope and the phase column share the window)
     juce::Rectangle<float> getContentBounds() const;
     juce::Rectangle<float> getMainArea() const;
-    float getScopeHeight (juce::Rectangle<float> mainArea) const;
+    struct Rows { juce::Rectangle<float> analyzer, spectrogram, scope; };
+    Rows computeRows() const;
     juce::Rectangle<float> getSpectrogramArea() const;
     juce::Rectangle<float> getPlotBounds() const;
+    juce::Rectangle<float> getAnalyzerArea() const;
+    juce::Rectangle<float> getAnalyzerBounds() const;
+    juce::Rectangle<float> getLoudnessColumn() const;
     juce::Rectangle<float> getScopeBounds() const;
     juce::Rectangle<float> getPhaseColumn() const;
     juce::Rectangle<float> getGoniometerBounds() const;
@@ -233,11 +240,14 @@ private:
 
     void drawSignature (juce::Graphics& g);
     void drawSpectrogram (juce::Graphics& g);
+    void drawAnalyzer (juce::Graphics& g);
+    void drawLoudness (juce::Graphics& g);
     void drawScope (juce::Graphics& g, juce::Rectangle<float> area);
     void drawGoniometer (juce::Graphics& g, juce::Rectangle<float> area);
     void drawCorrelation (juce::Graphics& g, juce::Rectangle<float> area);
 
     juce::Colour corrColourFor (float correlationValue) const;
+    juce::Colour loudColourFor (float lufs) const;
     void enforceScopeColours();
     void updatePanelVisibility();
 
@@ -275,6 +285,18 @@ private:
     bool scopeSideActive = false;
     juce::String scopeLabel;
 
+    // spectrum analyzer: smoothed curve and peak line (dB per point, log-spaced frequencies)
+    std::array<float, anaPoints> anaSmoothDb {}, anaPeakDb {};
+    std::array<int, anaPoints> anaHold {};
+    juce::String anaReadout1, anaReadout2;
+    float anaLastX = -1.0f;
+    int anaTick = 0;
+
+    // loudness display
+    float shownMomentary = -120.0f, shownShort = -120.0f;
+    float maxMomentary = -120.0f;
+    int maxMomentaryHold = 0;
+
     // goniometer and correlation
     juce::Image gonioImage;
     float corrShown = 1.0f;
@@ -285,28 +307,33 @@ private:
     PillToggle spectrogramPill { juce::String ("Spectrogram") };
     PillToggle scopePill       { juce::String ("Scope") };
     PillToggle phasePill       { juce::String ("Phase") };
+    PillToggle analyzerPill    { juce::String ("Analyzer") };
+    PillToggle loudnessPill    { juce::String ("Loudness") };
     PillToggle freezePill      { juce::String ("Freeze") };
     bool frozen = false;                                 // spectrogram and scope stand still
 
     // settings panel
     GearButton settingsButton;
-    juce::TextButton tabLook, tabSpectro, tabScope, tabPhase;
+    juce::TextButton tabLook, tabSpectro, tabScope, tabPhase, tabAnalyzer, tabLoudness;
+    juce::TextButton resetLoudnessButton { "Reset" };
     int panelPage = 0;
 
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox,
-                   gonioStyleBox, gonioGainBox, corrSpeedBox, corrSchemeBox;
+                   gonioStyleBox, gonioGainBox, corrSpeedBox, corrSchemeBox,
+                   anaSmoothBox, anaPeakBox, anaFillBox, loudTargetBox, loudRangeBox, loudSchemeBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
-              swatchesCorrNeg, swatchesCorrPos;
+              swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
     juce::Slider thicknessSlider, scopeOffsetSlider;
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
-    std::array<juce::Rectangle<int>, 23> labelRects;
-    std::array<juce::String, 23> labelTexts;
+    std::array<juce::Rectangle<int>, 31> labelRects;
+    std::array<juce::String, 31> labelTexts;
 
     // mouse position
     juce::Point<float> hoverPos;
     bool hoverActive = false;
+    bool hoverAnalyzer = false;
 
     // readout text (updated a few times per second so it does not jitter)
     juce::String readoutLine1, readoutLine2;

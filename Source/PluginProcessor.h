@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "LoudnessMeter.h"
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -114,6 +115,9 @@ public:
         return hostInfo;
     }
 
+    // Loudness (LUFS, EBU R128): momentary, short-term, integrated, range, peak
+    LoudnessMeter loudness;
+
     // Stereo correlation between left and right: -1 (opposite phase) ... 0 ... +1 (identical / mono)
     std::atomic<float> correlation { 1.0f };
 
@@ -124,6 +128,8 @@ public:
         std::atomic<bool>     showSpectrogram { true };
         std::atomic<bool>     showScope       { false };
         std::atomic<bool>     showPhase       { true };         // goniometer + correlation meter
+        std::atomic<bool>     showAnalyzer    { true };         // spectrum analyzer (curve)
+        std::atomic<bool>     showLoudness    { true };         // loudness meters (LUFS)
 
         // look
         std::atomic<int>      colourMap       { 0 };            // 0 magma, 1 inferno, 2 viridis, 3 plasma, 4 ice,
@@ -140,6 +146,20 @@ public:
         std::atomic<int>      speed           { 1 };            // scroll: 0 = slow, 1 = medium, 2 = fast
         std::atomic<int>      range           { 1 };            // 0 = 60 dB, 1 = 90 dB, 2 = 120 dB
         std::atomic<int>      tilt            { 1 };            // 0 = flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct
+
+        // spectrum analyzer (curve)
+        std::atomic<int>      anaSmoothing    { 2 };            // 0 = off, 1 = 1/6 octave, 2 = 1/3 octave, 3 = 1 octave
+        std::atomic<int>      anaPeak         { 1 };            // 0 = off, 1 = hold and fall, 2 = hold for ever (double-click resets)
+        std::atomic<int>      anaFill         { 1 };            // 0 = line only, 1 = filled under the curve
+        std::atomic<uint32_t> anaColour       { 0xff35e0c2 };
+
+        // loudness meters
+        std::atomic<int>      loudTarget      { 3 };            // 0 off, 1 -23, 2 -16, 3 -14, 4 -11, 5 -9 LUFS
+        std::atomic<int>      loudRange       { 0 };            // 0 = -60...0, 1 = -45...-5, 2 = -36...-6
+        std::atomic<int>      loudScheme      { 0 };            // 0 classic, 1 neon, 2 sunset, 3 custom
+        std::atomic<uint32_t> loudColourLow   { 0xff3aa0ff };   // custom: below the target
+        std::atomic<uint32_t> loudColourTarget{ 0xff3ddc84 };   // custom: on the target
+        std::atomic<uint32_t> loudColourOver  { 0xffff4d4d };   // custom: above the target
 
         // scope
         std::atomic<int>      scopeTime       { 10 };           // index in the scope time list (10 = 1/4 note)

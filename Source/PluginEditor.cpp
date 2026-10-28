@@ -33,6 +33,44 @@ namespace
     constexpr int numScopeOptions = 14;
 
     constexpr float phaseColumnWidth = 270.0f;
+    constexpr float loudnessColumnWidth = 250.0f;
+
+    constexpr float anaSmoothOct[]       = { 0.0f, 1.0f / 6.0f, 1.0f / 3.0f, 1.0f };       // analyzer smoothing (octaves)
+    constexpr float loudTargets[]        = { 0.0f, -23.0f, -16.0f, -14.0f, -11.0f, -9.0f };  // index 0 = off
+    constexpr float loudRangeBottom[]    = { -60.0f, -45.0f, -36.0f };
+    constexpr float loudRangeTop[]       = { 0.0f, -5.0f, -6.0f };
+
+    // places inside the loudness column (used for drawing and for the Reset button)
+    struct LoudLayout
+    {
+        juce::Rectangle<float> header, numberLabel, number, delta, bars, stats;
+        juce::Rectangle<int> resetButton;
+    };
+
+    LoudLayout makeLoudLayout (juce::Rectangle<float> column)
+    {
+        LoudLayout l;
+        auto inner = column.reduced (14.0f, 12.0f);
+
+        l.header = inner.removeFromTop (14.0f);
+        inner.removeFromTop (8.0f);
+        l.numberLabel = inner.removeFromTop (12.0f);
+        l.number = inner.removeFromTop (40.0f);
+        l.delta = inner.removeFromTop (16.0f);
+        inner.removeFromTop (10.0f);
+
+        l.resetButton = inner.removeFromBottom (24.0f).toNearestInt();
+        inner.removeFromBottom (8.0f);
+        l.stats = inner.removeFromBottom (44.0f);
+        inner.removeFromBottom (8.0f);
+        l.bars = inner;
+        return l;
+    }
+
+    juce::String lufsText (float v, int decimals = 1)
+    {
+        return v <= -119.0f ? juce::String ("--.-") : juce::String (v, decimals);
+    }
 
     const juce::Colour backgrounds[] = { juce::Colour (0xff101418),   // graphite
                                          juce::Colour (0xff000000),   // black
@@ -184,10 +222,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     spectrogramLevels.assign ((size_t) spectrogramCols * (size_t) spectrogramRows, floorDb);
 
     labelTexts = { juce::String ("Color map"), juce::String ("Custom color (for the Custom map)"),
-                   juce::String ("Window background"), juce::String ("Line thickness (scope, goniometer)"),
+                   juce::String ("Window background"), juce::String ("Line thickness (scope, analyzer)"),
                    juce::String ("Signature style"), juce::String ("Signature color"),
                    juce::String ("Spectrogram background"), juce::String ("Sharpness"),
-                   juce::String ("Color intensity"), juce::String ("FFT size"), juce::String ("Scroll speed"),
+                   juce::String ("Color intensity"), juce::String ("FFT size (spectrogram + analyzer)"), juce::String ("Scroll speed"),
                    juce::String ("Range"), juce::String ("Tilt"),
                    juce::String ("Scope window"), juce::String ("Scope filter"),
                    juce::String ("Scope offset (beat sync)"),
@@ -195,9 +233,41 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
                    juce::String ("Goniometer style"), juce::String ("Goniometer gain"),
                    juce::String ("Goniometer color"), juce::String ("Correlation speed"),
                    juce::String ("Correlation colors"),
-                   juce::String ("Custom: out of phase / in phase") };
+                   juce::String ("Custom: out of phase / in phase"),
+                   juce::String ("Smoothing"), juce::String ("Peak line"),
+                   juce::String ("Under the curve"), juce::String ("Curve color"),
+                   juce::String ("Target"), juce::String ("Meter range"),
+                   juce::String ("Meter colors"), juce::String ("Custom: below / on target / above") };
 
     // header: show / hide sections
+    analyzerPill.setToggleState (s.showAnalyzer.load(), juce::dontSendNotification);
+    analyzerPill.onClick = [this]
+    {
+        audioProcessor.settings.showAnalyzer = analyzerPill.getToggleState();
+        hoverAnalyzer = false;
+        repaint();
+    };
+    addAndMakeVisible (analyzerPill);
+
+    loudnessPill.setToggleState (s.showLoudness.load(), juce::dontSendNotification);
+    loudnessPill.onClick = [this]
+    {
+        audioProcessor.settings.showLoudness = loudnessPill.getToggleState();
+        resetLoudnessButton.setVisible (loudnessPill.getToggleState() && ! settingsButton.getToggleState());
+        repaint();
+    };
+    addAndMakeVisible (loudnessPill);
+
+    resetLoudnessButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
+    resetLoudnessButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.85f));
+    resetLoudnessButton.onClick = [this]
+    {
+        audioProcessor.loudness.requestReset();
+        maxMomentary = -120.0f;
+    };
+    addChildComponent (resetLoudnessButton);
+    resetLoudnessButton.setVisible (s.showLoudness.load());
+
     spectrogramPill.setToggleState (s.showSpectrogram.load(), juce::dontSendNotification);
     spectrogramPill.onClick = [this]
     {
@@ -227,8 +297,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     tabSpectro.setButtonText ("Spectro");
     tabScope.setButtonText ("Scope");
     tabPhase.setButtonText ("Phase");
+    tabAnalyzer.setButtonText ("Analyzer");
+    tabLoudness.setButtonText ("Loudness");
 
-    for (auto* tab : { &tabLook, &tabSpectro, &tabScope, &tabPhase })
+    for (auto* tab : { &tabLook, &tabSpectro, &tabScope, &tabPhase, &tabAnalyzer, &tabLoudness })
     {
         tab->setClickingTogglesState (true);
         tab->setRadioGroupId (101);
@@ -242,6 +314,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     tabSpectro.onClick = [this] { panelPage = 1; updatePanelVisibility(); };
     tabScope.onClick   = [this] { panelPage = 2; updatePanelVisibility(); };
     tabPhase.onClick   = [this] { panelPage = 3; updatePanelVisibility(); };
+    tabAnalyzer.onClick = [this] { panelPage = 4; updatePanelVisibility(); };
+    tabLoudness.onClick = [this] { panelPage = 5; updatePanelVisibility(); };
 
     // ---- Look: colour map, custom colour, background, line thickness, signature
     const char* mapNames[] = { "Magma", "Inferno", "Viridis", "Plasma", "Ice", "Fire", "Rainbow", "Grayscale", "Custom color" };
@@ -449,6 +523,85 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     };
     addChildComponent (swatchesCorrPos);
 
+    // ---- Analyzer page
+    anaSmoothBox.addItem ("Off", 1);
+    anaSmoothBox.addItem ("1/6 octave", 2);
+    anaSmoothBox.addItem ("1/3 octave", 3);
+    anaSmoothBox.addItem ("1 octave", 4);
+    anaSmoothBox.setSelectedId (juce::jlimit (0, 3, s.anaSmoothing.load()) + 1, juce::dontSendNotification);
+    anaSmoothBox.onChange = [this] { audioProcessor.settings.anaSmoothing = anaSmoothBox.getSelectedId() - 1; };
+    addChildComponent (anaSmoothBox);
+
+    anaPeakBox.addItem ("Off", 1);
+    anaPeakBox.addItem ("Hold and fall", 2);
+    anaPeakBox.addItem ("Hold for ever (double-click resets)", 3);
+    anaPeakBox.setSelectedId (juce::jlimit (0, 2, s.anaPeak.load()) + 1, juce::dontSendNotification);
+    anaPeakBox.onChange = [this] { audioProcessor.settings.anaPeak = anaPeakBox.getSelectedId() - 1; };
+    addChildComponent (anaPeakBox);
+
+    anaFillBox.addItem ("Filled", 1);
+    anaFillBox.addItem ("Line only", 2);
+    anaFillBox.setSelectedId (s.anaFill.load() != 0 ? 1 : 2, juce::dontSendNotification);
+    anaFillBox.onChange = [this] { audioProcessor.settings.anaFill = (anaFillBox.getSelectedId() == 1) ? 1 : 0; };
+    addChildComponent (anaFillBox);
+
+    swatchesAna.setSelectedFromColour (juce::Colour (s.anaColour.load()));
+    swatchesAna.onPick = [this] (juce::Colour c) { audioProcessor.settings.anaColour = c.getARGB(); };
+    addChildComponent (swatchesAna);
+
+    anaSmoothDb.fill (floorDb);
+    anaPeakDb.fill (floorDb);
+
+    // ---- Loudness page
+    loudTargetBox.addItem ("Off", 1);
+    loudTargetBox.addItem ("-23 LUFS (EBU R128)", 2);
+    loudTargetBox.addItem ("-16 LUFS (Apple Music)", 3);
+    loudTargetBox.addItem ("-14 LUFS (Spotify, YouTube)", 4);
+    loudTargetBox.addItem ("-11 LUFS (loud master)", 5);
+    loudTargetBox.addItem ("-9 LUFS (club master)", 6);
+    loudTargetBox.setSelectedId (juce::jlimit (0, 5, s.loudTarget.load()) + 1, juce::dontSendNotification);
+    loudTargetBox.onChange = [this] { audioProcessor.settings.loudTarget = loudTargetBox.getSelectedId() - 1; };
+    addChildComponent (loudTargetBox);
+
+    loudRangeBox.addItem ("Wide (-60 to 0)", 1);
+    loudRangeBox.addItem ("Medium (-45 to -5)", 2);
+    loudRangeBox.addItem ("Close (-36 to -6)", 3);
+    loudRangeBox.setSelectedId (juce::jlimit (0, 2, s.loudRange.load()) + 1, juce::dontSendNotification);
+    loudRangeBox.onChange = [this] { audioProcessor.settings.loudRange = loudRangeBox.getSelectedId() - 1; };
+    addChildComponent (loudRangeBox);
+
+    loudSchemeBox.addItem ("Classic (blue - green - red)", 1);
+    loudSchemeBox.addItem ("Neon (purple - cyan - pink)", 2);
+    loudSchemeBox.addItem ("Sunset (purple - orange - red)", 3);
+    loudSchemeBox.addItem ("Custom (3 colors)", 4);
+    loudSchemeBox.setSelectedId (juce::jlimit (0, 3, s.loudScheme.load()) + 1, juce::dontSendNotification);
+    loudSchemeBox.onChange = [this] { audioProcessor.settings.loudScheme = loudSchemeBox.getSelectedId() - 1; };
+    addChildComponent (loudSchemeBox);
+
+    swatchesLoudLow.setSelectedFromColour (juce::Colour (s.loudColourLow.load()));
+    swatchesLoudLow.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.loudColourLow = c.getARGB();
+        loudSchemeBox.setSelectedId (4, juce::sendNotification);
+    };
+    addChildComponent (swatchesLoudLow);
+
+    swatchesLoudTarget.setSelectedFromColour (juce::Colour (s.loudColourTarget.load()));
+    swatchesLoudTarget.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.loudColourTarget = c.getARGB();
+        loudSchemeBox.setSelectedId (4, juce::sendNotification);
+    };
+    addChildComponent (swatchesLoudTarget);
+
+    swatchesLoudOver.setSelectedFromColour (juce::Colour (s.loudColourOver.load()));
+    swatchesLoudOver.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.loudColourOver = c.getARGB();
+        loudSchemeBox.setSelectedId (4, juce::sendNotification);
+    };
+    addChildComponent (swatchesLoudOver);
+
     rebuildColourLut();
     repaintSpectrogramFromLevels();
 
@@ -456,8 +609,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     updatePanelVisibility();
 
     setResizable (true, true);
-    setResizeLimits (780, 500, 1900, 1200);
-    setSize (940, 640);
+    setResizeLimits (960, 520, 2200, 1300);
+    setSize (1200, 680);
 
     startTimerHz (30);   // refresh 30 times per second
 }
@@ -527,7 +680,10 @@ void ParallaxEditor::updatePanelVisibility()
             c->setVisible (visible);
     };
 
-    show ({ &tabLook, &tabSpectro, &tabScope, &tabPhase }, open);
+    show ({ &tabLook, &tabSpectro, &tabScope, &tabPhase, &tabAnalyzer, &tabLoudness }, open);
+
+    // the Reset button of the loudness column would show through the settings panel
+    resetLoudnessButton.setVisible (audioProcessor.settings.showLoudness.load() && ! open);
 
     show ({ &colourMapBox, &swatchesCustom, &backgroundBox, &thicknessSlider,
             &signatureStyleBox, &signatureColourBox, &swatchesSignature }, open && panelPage == 0);
@@ -538,6 +694,11 @@ void ParallaxEditor::updatePanelVisibility()
 
     show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
           open && panelPage == 3);
+
+    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &swatchesAna }, open && panelPage == 4);
+
+    show ({ &loudTargetBox, &loudRangeBox, &loudSchemeBox, &swatchesLoudLow, &swatchesLoudTarget, &swatchesLoudOver },
+          open && panelPage == 5);
 
     resized();
     repaint();
@@ -552,10 +713,13 @@ juce::Rectangle<float> ParallaxEditor::getContentBounds() const
     return bounds;
 }
 
-// everything except the phase column
+// everything except the phase and loudness columns
 juce::Rectangle<float> ParallaxEditor::getMainArea() const
 {
     auto area = getContentBounds();
+
+    if (audioProcessor.settings.showLoudness.load())
+        area.removeFromRight (loudnessColumnWidth);
 
     if (audioProcessor.settings.showPhase.load())
         area.removeFromRight (phaseColumnWidth);
@@ -563,24 +727,45 @@ juce::Rectangle<float> ParallaxEditor::getMainArea() const
     return area;
 }
 
-float ParallaxEditor::getScopeHeight (juce::Rectangle<float> mainArea) const
+// the main area is shared by the analyzer (top), the spectrogram (middle) and the scope (bottom)
+ParallaxEditor::Rows ParallaxEditor::computeRows() const
 {
-    return juce::jlimit (120.0f, juce::jmax (120.0f, mainArea.getHeight() - 150.0f), mainArea.getHeight() * 0.38f);
+    const auto& s = audioProcessor.settings;
+    const auto main = getMainArea();
+
+    const bool showA = s.showAnalyzer.load();
+    const bool showS = s.showSpectrogram.load();
+    const bool showC = s.showScope.load();
+
+    const float wA = showA ? 1.0f : 0.0f;
+    const float wS = showS ? 1.25f : 0.0f;
+    const float wC = showC ? 0.85f : 0.0f;
+    const float total = wA + wS + wC;
+
+    Rows rows;
+    if (total <= 0.0f)
+        return rows;
+
+    auto area = main;
+    const float height = main.getHeight();
+    int remaining = (showA ? 1 : 0) + (showS ? 1 : 0) + (showC ? 1 : 0);
+
+    auto take = [&] (float weight)
+    {
+        --remaining;
+        return remaining == 0 ? area : area.removeFromTop (height * weight / total);
+    };
+
+    if (showA) rows.analyzer = take (wA);
+    if (showS) rows.spectrogram = take (wS);
+    if (showC) rows.scope = take (wC);
+
+    return rows;
 }
 
 juce::Rectangle<float> ParallaxEditor::getSpectrogramArea() const
 {
-    const auto& s = audioProcessor.settings;
-
-    if (! s.showSpectrogram.load())
-        return {};
-
-    auto area = getMainArea();
-
-    if (s.showScope.load())
-        area.removeFromBottom (getScopeHeight (area));
-
-    return area;
+    return computeRows().spectrogram;
 }
 
 // the part of the spectrogram area that holds the picture (labels live in the margins)
@@ -598,27 +783,51 @@ juce::Rectangle<float> ParallaxEditor::getPlotBounds() const
     return plot;
 }
 
+juce::Rectangle<float> ParallaxEditor::getAnalyzerArea() const
+{
+    return computeRows().analyzer;
+}
+
+juce::Rectangle<float> ParallaxEditor::getAnalyzerBounds() const
+{
+    const auto area = getAnalyzerArea();
+
+    if (area.isEmpty())
+        return {};
+
+    auto plot = area.reduced (10.0f);
+    plot.removeFromLeft (34.0f);
+    plot.removeFromBottom (18.0f);
+    plot.removeFromRight (40.0f);
+    return plot;
+}
+
 juce::Rectangle<float> ParallaxEditor::getScopeBounds() const
 {
     const auto& s = audioProcessor.settings;
+    const auto area = computeRows().scope;
 
-    if (! s.showScope.load())
+    if (area.isEmpty())
         return {};
-
-    auto area = getMainArea();
-
-    if (s.showSpectrogram.load())
-        area = area.removeFromBottom (getScopeHeight (area));
 
     auto bounds = area.reduced (10.0f, 6.0f);
 
-    if (s.showSpectrogram.load())
+    if (s.showSpectrogram.load() || s.showAnalyzer.load())
     {
-        bounds.removeFromLeft (34.0f);      // lines up with the spectrogram picture
+        bounds.removeFromLeft (34.0f);      // lines up with the pictures above
         bounds.removeFromRight (40.0f);
     }
 
     return bounds;
+}
+
+juce::Rectangle<float> ParallaxEditor::getLoudnessColumn() const
+{
+    if (! audioProcessor.settings.showLoudness.load())
+        return {};
+
+    auto content = getContentBounds();
+    return content.removeFromRight (loudnessColumnWidth).reduced (4.0f, 6.0f);
 }
 
 juce::Rectangle<float> ParallaxEditor::getPhaseColumn() const
@@ -627,6 +836,10 @@ juce::Rectangle<float> ParallaxEditor::getPhaseColumn() const
         return {};
 
     auto content = getContentBounds();
+
+    if (audioProcessor.settings.showLoudness.load())
+        content.removeFromRight (loudnessColumnWidth);
+
     return content.removeFromRight (phaseColumnWidth).reduced (4.0f, 6.0f);
 }
 
@@ -657,23 +870,31 @@ void ParallaxEditor::resized()
 {
     settingsButton.setBounds (getWidth() - 116, 4, 106, 26);
 
-    spectrogramPill.setBounds (196, 6, 90, 22);
-    scopePill.setBounds (290, 6, 56, 22);
-    phasePill.setBounds (350, 6, 54, 22);
-    freezePill.setBounds (410, 6, 64, 22);
+    analyzerPill.setBounds (196, 6, 78, 22);
+    spectrogramPill.setBounds (278, 6, 90, 22);
+    scopePill.setBounds (372, 6, 56, 22);
+    phasePill.setBounds (432, 6, 54, 22);
+    loudnessPill.setBounds (490, 6, 76, 22);
+    freezePill.setBounds (570, 6, 64, 22);
 
-    const int pageHeights[] = { 378, 384, 332, 360 };
-    panelBounds = juce::Rectangle<int> (getWidth() - 290, 38, 280, pageHeights[juce::jlimit (0, 3, panelPage)]);
+    resetLoudnessButton.setBounds (makeLoudLayout (getLoudnessColumn()).resetButton);
+
+    const int pageHeights[] = { 406, 412, 360, 388, 280, 340 };
+    panelBounds = juce::Rectangle<int> (getWidth() - 290, 38, 280, pageHeights[juce::jlimit (0, 5, panelPage)]);
 
     auto inner = panelBounds.reduced (14, 12);
 
-    auto tabs = inner.removeFromTop (24);
+    auto tabsTop = inner.removeFromTop (24);
+    inner.removeFromTop (4);
+    auto tabsBottom = inner.removeFromTop (24);
     inner.removeFromTop (8);
-    const int tabWidth = tabs.getWidth() / 4;
-    tabLook.setBounds (tabs.removeFromLeft (tabWidth));
-    tabSpectro.setBounds (tabs.removeFromLeft (tabWidth));
-    tabScope.setBounds (tabs.removeFromLeft (tabWidth));
-    tabPhase.setBounds (tabs);
+    const int tabWidth = tabsTop.getWidth() / 3;
+    tabLook.setBounds (tabsTop.removeFromLeft (tabWidth));
+    tabSpectro.setBounds (tabsTop.removeFromLeft (tabWidth));
+    tabScope.setBounds (tabsTop);
+    tabPhase.setBounds (tabsBottom.removeFromLeft (tabWidth));
+    tabAnalyzer.setBounds (tabsBottom.removeFromLeft (tabWidth));
+    tabLoudness.setBounds (tabsBottom);
 
     int labelIndex = 0;
     auto nextLabel = [&] (juce::Rectangle<int>& column)
@@ -799,6 +1020,50 @@ void ParallaxEditor::resized()
         col.removeFromTop (4);
         swatchesCorrPos.setBounds (col.removeFromTop (24));
     }
+
+    // page 4: spectrum analyzer
+    {
+        auto col = inner;
+
+        nextLabel (col);                                // Smoothing
+        anaSmoothBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Peak line
+        anaPeakBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Under the curve
+        anaFillBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Curve color
+        swatchesAna.setBounds (col.removeFromTop (24));
+    }
+
+    // page 5: loudness
+    {
+        auto col = inner;
+
+        nextLabel (col);                                // Target
+        loudTargetBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Meter range
+        loudRangeBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Meter colors
+        loudSchemeBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Custom colors
+        swatchesLoudLow.setBounds (col.removeFromTop (24));
+        col.removeFromTop (4);
+        swatchesLoudTarget.setBounds (col.removeFromTop (24));
+        col.removeFromTop (4);
+        swatchesLoudOver.setBounds (col.removeFromTop (24));
+    }
 }
 
 // ---------------------------------------------------------------- mouse
@@ -811,10 +1076,16 @@ void ParallaxEditor::mouseMove (const juce::MouseEvent& e)
     hoverPos = e.position;
     hoverActive = getPlotBounds().contains (e.position) && ! overPanel;
 
+    const bool wasAnalyzer = hoverAnalyzer;
+    hoverAnalyzer = getAnalyzerBounds().contains (e.position) && ! overPanel;
+
     if (hoverActive && ! wasActive)
         lastReadoutX = -1.0f;
 
-    setMouseCursor (hoverActive ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    if (hoverAnalyzer && ! wasAnalyzer)
+        anaLastX = -1.0f;
+
+    setMouseCursor ((hoverActive || hoverAnalyzer) ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
 }
 
 void ParallaxEditor::mouseDrag (const juce::MouseEvent& e)
@@ -822,9 +1093,20 @@ void ParallaxEditor::mouseDrag (const juce::MouseEvent& e)
     mouseMove (e);
 }
 
+// double-click on the analyzer: clears the peak line
+void ParallaxEditor::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (getAnalyzerBounds().contains (e.position))
+    {
+        anaPeakDb.fill (floorDb);
+        anaHold.fill (0);
+    }
+}
+
 void ParallaxEditor::mouseExit (const juce::MouseEvent&)
 {
     hoverActive = false;
+    hoverAnalyzer = false;
     lastReadoutX = -1.0f;
     setMouseCursor (juce::MouseCursor::NormalCursor);
 }
@@ -1192,6 +1474,114 @@ void ParallaxEditor::updateScope()
     scopeLabel = option.label;
 }
 
+// Spectrum analyzer: the latest block of sound as a smooth curve (mix of left and right), with an
+// optional peak line. Frequencies are log-spaced, the smoothing works over a fraction of an octave.
+void ParallaxEditor::updateAnalyzer()
+{
+    const auto& s = audioProcessor.settings;
+
+    if (! frozen)
+    {
+        audioProcessor.copyLatestSamples (bufL.data(), 0, fftSize);
+        audioProcessor.copyLatestSamples (bufR.data(), 1, fftSize);
+
+        for (int i = 0; i < fftSize; ++i)
+            bufL[(size_t) i] = 0.5f * (bufL[(size_t) i] + bufR[(size_t) i]);
+
+        computeLevels (bufL.data());
+
+        const float binHz = (float) (audioProcessor.getCurrentSampleRate() / (double) fftSize);
+        const float ratio = maxFreq / minFreq;
+
+        // dB at every point of the curve
+        std::array<float, anaPoints> raw {};
+
+        for (int p = 0; p < anaPoints; ++p)
+        {
+            const float f0 = minFreq * std::pow (ratio, (float) p / (float) anaPoints);
+            const float f1 = minFreq * std::pow (ratio, (float) (p + 1) / (float) anaPoints);
+            raw[(size_t) p] = levelAt (levels, f0, f1, binHz);
+        }
+
+        // smoothing: average of the power over a fraction of an octave
+        std::array<float, anaPoints> target = raw;
+
+        const int smoothing = juce::jlimit (0, 3, s.anaSmoothing.load());
+        const float pointsPerOctave = (float) anaPoints / std::log2 (ratio);
+        const int half = (int) std::lround (pointsPerOctave * anaSmoothOct[smoothing] * 0.5f);
+
+        if (half > 0)
+        {
+            std::array<double, anaPoints + 1> prefix {};
+
+            for (int p = 0; p < anaPoints; ++p)
+                prefix[(size_t) p + 1] = prefix[(size_t) p] + std::pow (10.0, (double) raw[(size_t) p] / 10.0);
+
+            for (int p = 0; p < anaPoints; ++p)
+            {
+                const int lo = juce::jmax (0, p - half);
+                const int hi = juce::jmin (anaPoints - 1, p + half);
+                const double mean = (prefix[(size_t) hi + 1] - prefix[(size_t) lo]) / (double) (hi - lo + 1);
+
+                target[(size_t) p] = (float) juce::jmax ((double) floorDb, 10.0 * std::log10 (mean + 1.0e-14));
+            }
+        }
+
+        // movement: fast up, slower down; peak line: hold, then fall (or hold for ever)
+        const int peakMode = juce::jlimit (0, 2, s.anaPeak.load());
+
+        for (size_t p = 0; p < (size_t) anaPoints; ++p)
+        {
+            float& current = anaSmoothDb[p];
+            current += (target[p] - current) * (target[p] > current ? 0.65f : 0.18f);
+
+            if (peakMode == 0)
+            {
+                anaPeakDb[p] = floorDb;
+            }
+            else if (current >= anaPeakDb[p])
+            {
+                anaPeakDb[p] = current;
+                anaHold[p] = 45;                                     // 1.5 s
+            }
+            else if (peakMode == 1)
+            {
+                if (anaHold[p] > 0)
+                    --anaHold[p];
+                else
+                    anaPeakDb[p] = std::max (current, anaPeakDb[p] - 0.6f);
+            }
+        }
+    }
+
+    // hover readout: frequency, note and level (a few updates per second, so it does not jitter)
+    if (hoverAnalyzer)
+    {
+        const auto plot = getAnalyzerBounds();
+
+        if (! plot.isEmpty())
+        {
+            const bool moved = std::abs (hoverPos.x - anaLastX) > 0.5f;
+            anaLastX = hoverPos.x;
+
+            if (moved || ++anaTick >= 6)
+            {
+                anaTick = 0;
+
+                const float u = juce::jlimit (0.0f, 0.9999f, (hoverPos.x - plot.getX()) / plot.getWidth());
+                const size_t index = (size_t) (u * (float) anaPoints);
+                const float freq = minFreq * std::pow (maxFreq / minFreq, u);
+
+                anaReadout1 = frequencyText (freq) + "   " + noteName (freq);
+                anaReadout2 = juce::String (anaSmoothDb[index], 1) + " dB";
+
+                if (s.anaPeak.load() != 0)
+                    anaReadout2 += "   peak " + juce::String (anaPeakDb[index], 1);
+            }
+        }
+    }
+}
+
 // Goniometer: every sample is a dot. Vertical = what is the same in both channels (mono / mid),
 // horizontal = what is different (side). The picture fades slowly, like a phosphor screen.
 void ParallaxEditor::updateGoniometer()
@@ -1253,6 +1643,14 @@ void ParallaxEditor::timerCallback()
 {
     const auto& settings = audioProcessor.settings;
 
+    // FFT size changed in the settings? (shared by the spectrogram and the analyzer)
+    if (settings.showSpectrogram.load() || settings.showAnalyzer.load())
+    {
+        const int wantedSize = 2048 << juce::jlimit (0, 3, settings.fftSizeIndex.load());
+        if (wantedSize != fftSize)
+            rebuildFft (wantedSize);
+    }
+
     // ---- spectrogram
     if (settings.showSpectrogram.load())
     {
@@ -1265,11 +1663,6 @@ void ParallaxEditor::timerCallback()
             rebuildColourLut();
             repaintSpectrogramFromLevels();
         }
-
-        // FFT size changed in the settings?
-        const int wantedSize = 2048 << juce::jlimit (0, 3, settings.fftSizeIndex.load());
-        if (wantedSize != fftSize)
-            rebuildFft (wantedSize);
 
         const int speedIndex = juce::jlimit (0, 2, settings.speed.load());
 
@@ -1331,6 +1724,34 @@ void ParallaxEditor::timerCallback()
         }
     }
 
+    // ---- analyzer
+    if (settings.showAnalyzer.load())
+        updateAnalyzer();
+
+    // ---- loudness (the values are measured in the audio thread; here only the display is smoothed)
+    if (settings.showLoudness.load())
+    {
+        const float m = audioProcessor.loudness.momentary.load();
+        const float st = audioProcessor.loudness.shortTerm.load();
+
+        shownMomentary += (m - shownMomentary) * 0.5f;
+        shownShort += (st - shownShort) * 0.35f;
+
+        if (m > maxMomentary)
+        {
+            maxMomentary = m;
+            maxMomentaryHold = 90;                              // hold the highest momentary value for 3 s
+        }
+        else if (maxMomentaryHold > 0)
+        {
+            --maxMomentaryHold;
+        }
+        else
+        {
+            maxMomentary = std::max (m, maxMomentary - 0.4f);
+        }
+    }
+
     // ---- scope
     if (settings.showScope.load() && ! frozen)
         updateScope();
@@ -1377,6 +1798,30 @@ juce::Colour ParallaxEditor::corrColourFor (float c) const
     else                  { negative = juce::Colour (s.corrColourNeg.load()); positive = juce::Colour (s.corrColourPos.load()); }
 
     return negative.interpolatedWith (positive, juce::jlimit (0.0f, 1.0f, (c + 1.0f) * 0.5f));
+}
+
+// Colour of the loudness meters at a level: below the target, on the target, above the target
+juce::Colour ParallaxEditor::loudColourFor (float lufs) const
+{
+    const auto& s = audioProcessor.settings;
+    const int scheme = juce::jlimit (0, 3, s.loudScheme.load());
+
+    juce::Colour low, target, over;
+
+    if (scheme == 0)      { low = juce::Colour (0xff3aa0ff); target = juce::Colour (0xff3ddc84); over = juce::Colour (0xffff4d4d); }   // classic
+    else if (scheme == 1) { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xff3ad0ff); over = juce::Colour (0xffff4fb8); }   // neon
+    else if (scheme == 2) { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xffff9a3c); over = juce::Colour (0xffff3b3b); }   // sunset
+    else                  { low = juce::Colour (s.loudColourLow.load()); target = juce::Colour (s.loudColourTarget.load());
+                            over = juce::Colour (s.loudColourOver.load()); }
+
+    const int targetIndex = juce::jlimit (0, 5, s.loudTarget.load());
+    const float reference = targetIndex > 0 ? loudTargets[targetIndex] : -14.0f;
+    const float x = lufs - reference;
+
+    if (x <= 0.0f)
+        return low.interpolatedWith (target, juce::jlimit (0.0f, 1.0f, (x + 12.0f) / 12.0f));
+
+    return target.interpolatedWith (over, juce::jlimit (0.0f, 1.0f, x / 3.0f));
 }
 
 // Colour of the signature taken from the colour map
@@ -1872,6 +2317,363 @@ void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> 
     g.drawText ("+1 mono   0 wide   -1 opposite phase", inner.removeFromTop (14), juce::Justification::centred);
 }
 
+void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
+{
+    const auto plot = getAnalyzerBounds();
+
+    if (plot.isEmpty())
+        return;
+
+    const auto& s = audioProcessor.settings;
+    const float displayMinDb = rangeTable[juce::jlimit (0, 2, s.range.load())];
+    const juce::Colour colour (s.anaColour.load());
+
+    auto xForFreq = [&] (float f)
+    {
+        return plot.getX() + plot.getWidth() * std::log (f / minFreq) / std::log (maxFreq / minFreq);
+    };
+    auto yForDb = [&] (float db)
+    {
+        return plot.getY() + plot.getHeight() * juce::jlimit (0.0f, 1.0f, (maxDb - db) / (maxDb - displayMinDb));
+    };
+
+    juce::Path frame;
+    frame.addRoundedRectangle (plot, 8.0f);
+
+    g.setColour (juce::Colours::black);
+    g.fillPath (frame);
+
+    const float freqs[]      = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
+    const char* freqLabels[] = { "20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k" };
+    const float dbStep = -displayMinDb / 6.0f;
+
+    {
+        juce::Graphics::ScopedSaveState clipState (g);
+        g.reduceClipRegion (frame);
+
+        // grid
+        for (int k = 1; k < 6; ++k)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.drawHorizontalLine ((int) yForDb (-dbStep * (float) k), plot.getX(), plot.getRight());
+        }
+
+        for (int i = 1; i < 9; ++i)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.drawVerticalLine ((int) xForFreq (freqs[i]), plot.getY(), plot.getBottom());
+        }
+
+        // the curve
+        juce::Path line;
+        float firstX = 0.0f, lastX = 0.0f;
+
+        for (int p = 0; p < anaPoints; ++p)
+        {
+            const float x = plot.getX() + plot.getWidth() * ((float) p + 0.5f) / (float) anaPoints;
+            const float y = yForDb (anaSmoothDb[(size_t) p]);
+
+            if (p == 0) { line.startNewSubPath (x, y); firstX = x; }
+            else        { line.lineTo (x, y); }
+
+            lastX = x;
+        }
+
+        if (s.anaFill.load() != 0)
+        {
+            juce::Path fill (line);
+            fill.lineTo (lastX, plot.getBottom());
+            fill.lineTo (firstX, plot.getBottom());
+            fill.closeSubPath();
+
+            g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.50f), 0.0f, plot.getY(),
+                                                     colour.withAlpha (0.03f), 0.0f, plot.getBottom(), false));
+            g.fillPath (fill);
+        }
+
+        // peak line
+        if (s.anaPeak.load() != 0)
+        {
+            juce::Path peak;
+
+            for (int p = 0; p < anaPoints; ++p)
+            {
+                const float x = plot.getX() + plot.getWidth() * ((float) p + 0.5f) / (float) anaPoints;
+                const float y = yForDb (anaPeakDb[(size_t) p]);
+
+                if (p == 0) peak.startNewSubPath (x, y);
+                else        peak.lineTo (x, y);
+            }
+
+            g.setColour (juce::Colours::white.withAlpha (0.45f));
+            g.strokePath (peak, juce::PathStrokeType (1.0f));
+        }
+
+        const float thickness = juce::jmax (1.2f, s.lineThickness.load());
+
+        g.setColour (colour.withAlpha (0.16f));
+        g.strokePath (line, juce::PathStrokeType (thickness * 3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (colour);
+        g.strokePath (line, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // hover: cursor line and a dot on the curve
+        if (hoverAnalyzer)
+        {
+            const float u = juce::jlimit (0.0f, 0.9999f, (hoverPos.x - plot.getX()) / plot.getWidth());
+            const float y = yForDb (anaSmoothDb[(size_t) (u * (float) anaPoints)]);
+
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.drawVerticalLine ((int) hoverPos.x, plot.getY(), plot.getBottom());
+            g.setColour (juce::Colours::white);
+            g.fillEllipse (hoverPos.x - 3.5f, y - 3.5f, 7.0f, 7.0f);
+        }
+    }
+
+    g.setColour (juce::Colours::white.withAlpha (0.14f));
+    g.drawRoundedRectangle (plot, 8.0f, 1.0f);
+
+    // title
+    g.setFont (11.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.45f));
+    g.drawText ("SPECTRUM ANALYZER", plot.toNearestInt().reduced (10, 6).removeFromTop (14), juce::Justification::centredLeft);
+
+    if (frozen)
+    {
+        g.setColour (juce::Colour (0xffffb84a));
+        g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
+        g.drawText ("FROZEN", plot.toNearestInt().reduced (10, 6).removeFromTop (14), juce::Justification::centredRight);
+    }
+
+    // labels: dB on the left, frequencies below
+    g.setFont (10.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.55f));
+
+    for (int k = 0; k <= 6; ++k)
+    {
+        const float db = -dbStep * (float) k;
+        g.drawText (juce::String ((int) std::lround (db)),
+                    juce::Rectangle<int> ((int) plot.getX() - 36, (int) yForDb (db) - 6, 30, 12),
+                    juce::Justification::centredRight);
+    }
+
+    g.setFont (11.0f);
+    for (int i = 0; i < 10; ++i)
+        g.drawText (freqLabels[i], juce::Rectangle<int> ((int) xForFreq (freqs[i]) - 18, (int) plot.getBottom() + 3, 36, 14),
+                    juce::Justification::centred);
+
+    // hover readout box
+    if (hoverAnalyzer)
+    {
+        juce::Rectangle<float> box (0.0f, 0.0f, 190.0f, 40.0f);
+        float bx = hoverPos.x + 16.0f;
+        if (bx + box.getWidth() > plot.getRight())
+            bx = hoverPos.x - 16.0f - box.getWidth();
+        float by = hoverPos.y - box.getHeight() - 12.0f;
+        if (by < plot.getY())
+            by = hoverPos.y + 18.0f;
+        box.setPosition (bx, by);
+
+        g.setColour (juce::Colour (0xee1a2027));
+        g.fillRoundedRectangle (box, 6.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.18f));
+        g.drawRoundedRectangle (box, 6.0f, 1.0f);
+
+        auto inner = box.toNearestInt().reduced (9, 5);
+        g.setFont (12.0f);
+        g.setColour (juce::Colours::white);
+        g.drawText (anaReadout1, inner.removeFromTop (16), juce::Justification::centredLeft);
+        g.setColour (juce::Colours::white.withAlpha (0.7f));
+        g.drawText (anaReadout2, inner, juce::Justification::centredLeft);
+    }
+}
+
+// Loudness meters (LUFS): big integrated value, two vertical meters (momentary and short-term),
+// target line, loudness range, peak and clip lamp
+void ParallaxEditor::drawLoudness (juce::Graphics& g)
+{
+    const auto column = getLoudnessColumn();
+
+    if (column.isEmpty())
+        return;
+
+    const auto& s = audioProcessor.settings;
+    const auto& meter = audioProcessor.loudness;
+    const auto layout = makeLoudLayout (column);
+
+    drawCard (g, column);
+
+    const int targetIndex = juce::jlimit (0, 5, s.loudTarget.load());
+    const bool hasTarget = targetIndex > 0;
+    const float targetLufs = loudTargets[targetIndex];
+    const int rangeIndex = juce::jlimit (0, 2, s.loudRange.load());
+    const float lo = loudRangeBottom[rangeIndex];
+    const float hi = loudRangeTop[rangeIndex];
+
+    // header
+    g.setFont (11.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.5f));
+    g.drawText ("LOUDNESS", layout.header.toNearestInt(), juce::Justification::centredLeft);
+    g.drawText ("LUFS", layout.header.toNearestInt(), juce::Justification::centredRight);
+
+    // integrated loudness
+    const float integrated = meter.integrated.load();
+    const bool hasValue = integrated > -119.0f;
+
+    g.setFont (10.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.45f));
+    g.drawText ("INTEGRATED", layout.numberLabel.toNearestInt(), juce::Justification::centredLeft);
+
+    g.setFont (juce::FontOptions (34.0f).withStyle ("Bold"));
+    g.setColour (hasValue ? loudColourFor (integrated) : juce::Colours::white.withAlpha (0.3f));
+    g.drawText (lufsText (integrated), layout.number.toNearestInt(), juce::Justification::centredLeft);
+
+    g.setFont (11.0f);
+
+    if (hasTarget && hasValue)
+    {
+        const float difference = integrated - targetLufs;
+        g.setColour (loudColourFor (integrated).withAlpha (0.9f));
+        g.drawText ((difference >= 0.0f ? "+" : "") + juce::String (difference, 1) + " LU vs " + juce::String ((int) targetLufs) + " target",
+                    layout.delta.toNearestInt(), juce::Justification::centredLeft);
+    }
+    else
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.drawText (hasTarget ? "play something to measure" : "no target set", layout.delta.toNearestInt(),
+                    juce::Justification::centredLeft);
+    }
+
+    // meters
+    auto bars = layout.bars;
+    auto labelRow = bars.removeFromBottom (34.0f);
+    bars.removeFromTop (4.0f);
+    auto scale = bars.removeFromLeft (30.0f);
+
+    const float barWidth = juce::jmin (56.0f, (bars.getWidth() - 14.0f) * 0.5f);
+    const float gap = 14.0f;
+    const float startX = bars.getX() + (bars.getWidth() - (2.0f * barWidth + gap)) * 0.5f;
+    const juce::Rectangle<float> barM (startX, bars.getY(), barWidth, bars.getHeight());
+    const juce::Rectangle<float> barS (startX + barWidth + gap, bars.getY(), barWidth, bars.getHeight());
+
+    auto yFor = [&] (float lufs)
+    {
+        return bars.getBottom() - bars.getHeight() * juce::jlimit (0.0f, 1.0f, (lufs - lo) / (hi - lo));
+    };
+
+    // scale: a number and a faint line every 10 LU
+    g.setFont (10.0f);
+    for (float v = std::ceil (lo / 10.0f) * 10.0f; v <= hi + 0.01f; v += 10.0f)
+    {
+        const float y = yFor (v);
+        g.setColour (juce::Colours::white.withAlpha (0.06f));
+        g.drawHorizontalLine ((int) y, barM.getX() - 6.0f, barS.getRight() + 6.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.5f));
+        g.drawText (juce::String ((int) v), juce::Rectangle<int> (scale.getX(), (int) y - 6, 26, 12), juce::Justification::centredRight);
+    }
+
+    // segmented bars, lit from the bottom
+    auto drawBar = [&] (juce::Rectangle<float> bar, float value)
+    {
+        const int segments = juce::jmax (8, (int) (bar.getHeight() / 6.0f));
+        const float step = bar.getHeight() / (float) segments;
+        const float segmentHeight = juce::jmax (2.0f, step - 2.0f);
+
+        for (int i = 0; i < segments; ++i)
+        {
+            const float level = lo + ((float) i + 0.5f) / (float) segments * (hi - lo);
+            const juce::Rectangle<float> block (bar.getX(), bar.getBottom() - (float) (i + 1) * step + (step - segmentHeight) * 0.5f,
+                                                bar.getWidth(), segmentHeight);
+            const auto c = loudColourFor (level);
+
+            if (level <= value)
+            {
+                g.setColour (c.withAlpha (0.20f));
+                g.fillRoundedRectangle (block.expanded (2.0f, 1.5f), 2.5f);       // glow
+                g.setColour (c);
+                g.fillRoundedRectangle (block, 1.8f);
+            }
+            else
+            {
+                g.setColour (c.withAlpha (0.10f));
+                g.fillRoundedRectangle (block, 1.8f);
+            }
+        }
+    };
+
+    drawBar (barM, shownMomentary);
+    drawBar (barS, shownShort);
+
+    // highest momentary value of the last seconds
+    if (maxMomentary > lo)
+    {
+        const float y = yFor (maxMomentary);
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        g.fillRoundedRectangle (barM.getX() - 3.0f, y - 1.0f, barM.getWidth() + 6.0f, 2.0f, 1.0f);
+    }
+
+    // target line
+    if (hasTarget && targetLufs > lo && targetLufs < hi)
+    {
+        const float y = yFor (targetLufs);
+
+        g.setColour (juce::Colours::white.withAlpha (0.85f));
+        g.drawLine (barM.getX() - 8.0f, y, barS.getRight() + 8.0f, y, 1.2f);
+
+        juce::Path arrow;
+        arrow.addTriangle (barS.getRight() + 8.0f, y, barS.getRight() + 14.0f, y - 4.0f, barS.getRight() + 14.0f, y + 4.0f);
+        g.fillPath (arrow);
+    }
+
+    // names and values under the meters
+    auto nameAndValue = [&] (juce::Rectangle<float> bar, const char* name, float value)
+    {
+        auto area = juce::Rectangle<float> (bar.getCentreX() - 40.0f, labelRow.getY(), 80.0f, labelRow.getHeight()).toNearestInt();
+
+        g.setFont (9.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        g.drawText (name, area.removeFromTop (12), juce::Justification::centred);
+
+        g.setFont (juce::FontOptions (14.0f).withStyle ("Bold"));
+        g.setColour (value > -119.0f ? loudColourFor (value) : juce::Colours::white.withAlpha (0.3f));
+        g.drawText (lufsText (value), area, juce::Justification::centred);
+    };
+
+    nameAndValue (barM, "MOMENTARY", meter.momentary.load());
+    nameAndValue (barS, "SHORT-TERM", meter.shortTerm.load());
+
+    // loudness range and peak
+    auto stats = layout.stats.toNearestInt();
+    auto rowRange = stats.removeFromTop (22);
+    auto rowPeak = stats;
+
+    g.setFont (11.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.5f));
+    g.drawText ("LRA", rowRange, juce::Justification::centredLeft);
+    g.drawText ("PEAK", rowPeak, juce::Justification::centredLeft);
+
+    g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
+    g.setColour (juce::Colours::white.withAlpha (0.9f));
+    g.drawText (hasValue ? juce::String (meter.range.load(), 1) + " LU" : juce::String ("--.- LU"), rowRange, juce::Justification::centredRight);
+
+    const float peak = meter.peakHoldDb.load();
+    const bool clipped = meter.clipped.load();
+
+    g.setColour (clipped ? juce::Colour (0xffff4d4d) : juce::Colours::white.withAlpha (0.9f));
+    g.drawText (peak > -119.0f ? juce::String (peak, 1) + " dBFS" : juce::String ("--.- dBFS"), rowPeak, juce::Justification::centredRight);
+
+    if (clipped)
+    {
+        const juce::Rectangle<float> pill ((float) rowPeak.getX() + 44.0f, (float) rowPeak.getY() + 3.0f, 40.0f, 16.0f);
+        g.setColour (juce::Colour (0xffff4d4d).withAlpha (0.25f));
+        g.fillRoundedRectangle (pill.expanded (2.0f), 8.0f);
+        g.setColour (juce::Colour (0xffff4d4d));
+        g.fillRoundedRectangle (pill, 8.0f);
+        g.setColour (juce::Colours::white);
+        g.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
+        g.drawText ("CLIP", pill.toNearestInt(), juce::Justification::centred);
+    }
+}
+
 void ParallaxEditor::paint (juce::Graphics& g)
 {
     const auto& s = audioProcessor.settings;
@@ -1880,6 +2682,8 @@ void ParallaxEditor::paint (juce::Graphics& g)
     const bool spectrogramOn = s.showSpectrogram.load();
     const bool scopeOn = s.showScope.load();
     const bool phaseOn = s.showPhase.load();
+    const bool analyzerOn = s.showAnalyzer.load();
+    const bool loudnessOn = s.showLoudness.load();
 
     drawSignature (g);
 
@@ -1899,12 +2703,15 @@ void ParallaxEditor::paint (juce::Graphics& g)
         g.drawText (pluginVersionText, juce::Rectangle<int> (getWidth() - 116 - 54, 4, 48, 26), juce::Justification::centredRight);
     }
 
+    if (analyzerOn)
+        drawAnalyzer (g);
+
     if (spectrogramOn)
         drawSpectrogram (g);
 
     if (scopeOn)
     {
-        if (spectrogramOn)
+        if (spectrogramOn || analyzerOn)
         {
             g.setColour (juce::Colours::white.withAlpha (0.10f));
             g.drawHorizontalLine ((int) getScopeBounds().getY() - 6, 0.0f, getMainArea().getRight());
@@ -1919,11 +2726,14 @@ void ParallaxEditor::paint (juce::Graphics& g)
         drawCorrelation (g, getCorrelationBounds());
     }
 
-    if (! spectrogramOn && ! scopeOn && ! phaseOn)
+    if (loudnessOn)
+        drawLoudness (g);
+
+    if (! spectrogramOn && ! scopeOn && ! phaseOn && ! analyzerOn && ! loudnessOn)
     {
         g.setColour (juce::Colours::white.withAlpha (0.4f));
         g.setFont (14.0f);
-        g.drawText ("Turn on Spectrogram, Scope or Phase above", getContentBounds().toNearestInt(), juce::Justification::centred);
+        g.drawText ("Turn on a section above", getContentBounds().toNearestInt(), juce::Justification::centred);
     }
 
     // settings panel (background and texts; the controls are drawn on top)
@@ -1935,9 +2745,9 @@ void ParallaxEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (panelBounds.toFloat(), 10.0f, 1.0f);
 
         // which labels belong to the current page
-        const int firstLabels[] = { 0, 6, 13, 17 };
-        const int lastLabels[]  = { 5, 12, 16, 22 };
-        const int page = juce::jlimit (0, 3, panelPage);
+        const int firstLabels[] = { 0, 6, 13, 17, 23, 27 };
+        const int lastLabels[]  = { 5, 12, 16, 22, 26, 30 };
+        const int page = juce::jlimit (0, 5, panelPage);
 
         g.setColour (juce::Colours::white.withAlpha (0.7f));
         g.setFont (12.0f);

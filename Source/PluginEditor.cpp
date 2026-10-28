@@ -1213,7 +1213,7 @@ void SpectrumAnalyzerEditor::drawSpectrogram (juce::Graphics& g)
     const auto dest = plot.toNearestInt();
 
     // the picture is a circular buffer: the oldest column sits at the write position
-    g.setImageResampling (juce::Graphics::highResamplingQuality);
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
 
     const int partA = spectrogramCols - spectrogramWriteCol;
     const int destA = (int) std::lround ((double) dest.getWidth() * (double) partA / (double) spectrogramCols);
@@ -1451,7 +1451,7 @@ void SpectrumAnalyzerEditor::drawGoniometer (juce::Graphics& g, juce::Rectangle<
 
     if (! gonioImage.isNull())
     {
-        g.setImageResampling (juce::Graphics::highResamplingQuality);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.drawImage (gonioImage, square, juce::RectanglePlacement::stretchToFit);
     }
 

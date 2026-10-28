@@ -15,6 +15,8 @@ namespace
     constexpr float tiltTable[]          = { 0.0f, 3.0f, 4.5f };       // dB per octave
     constexpr float columnsPerFrame[]    = { 0.5f, 1.0f, 2.0f };       // spectrogram scroll: slow, medium, fast
     constexpr float gonioGainDb[]        = { 0.0f, 6.0f, 12.0f, 18.0f };
+    constexpr float boostGamma[]         = { 1.0f, 0.78f, 0.62f };          // < 1 lifts the quiet colours
+    constexpr float boostSaturation[]    = { 1.0f, 1.30f, 1.55f };          // richer colours
     constexpr float sharpAmount[]        = { 0.0f, 0.25f, 0.45f, 0.70f };   // edge boost along the frequency axis
     constexpr float sharpContrast[]      = { 0.0f, 0.20f, 0.35f, 0.50f };   // gentle S-curve: deeper blacks, brighter peaks
 
@@ -185,7 +187,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
                    juce::String ("Window background"), juce::String ("Line thickness (scope, goniometer)"),
                    juce::String ("Signature style"), juce::String ("Signature color"),
                    juce::String ("Spectrogram background"), juce::String ("Sharpness"),
-                   juce::String ("FFT size"), juce::String ("Scroll speed"),
+                   juce::String ("Color intensity"), juce::String ("FFT size"), juce::String ("Scroll speed"),
                    juce::String ("Range"), juce::String ("Tilt"),
                    juce::String ("Scope window"), juce::String ("Scope filter"),
                    juce::String ("Scope colors (input / sidechain)"),
@@ -308,6 +310,13 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     sharpnessBox.setSelectedId (juce::jlimit (0, 3, s.sharpness.load()) + 1, juce::dontSendNotification);
     sharpnessBox.onChange = [this] { audioProcessor.settings.sharpness = sharpnessBox.getSelectedId() - 1; };
     addChildComponent (sharpnessBox);
+
+    boostBox.addItem ("Natural", 1);
+    boostBox.addItem ("Vivid", 2);
+    boostBox.addItem ("Intense", 3);
+    boostBox.setSelectedId (juce::jlimit (0, 2, s.colourBoost.load()) + 1, juce::dontSendNotification);
+    boostBox.onChange = [this] { audioProcessor.settings.colourBoost = boostBox.getSelectedId() - 1; };
+    addChildComponent (boostBox);
 
     fftBox.addItem ("2048", 1);
     fftBox.addItem ("4096", 2);
@@ -475,7 +484,7 @@ void ParallaxEditor::updatePanelVisibility()
     show ({ &colourMapBox, &swatchesCustom, &backgroundBox, &thicknessSlider,
             &signatureStyleBox, &signatureColourBox, &swatchesSignature }, open && panelPage == 0);
 
-    show ({ &floorBox, &sharpnessBox, &fftBox, &speedBox, &rangeBox, &tiltBox }, open && panelPage == 1);
+    show ({ &floorBox, &sharpnessBox, &boostBox, &fftBox, &speedBox, &rangeBox, &tiltBox }, open && panelPage == 1);
 
     show ({ &scopeTimeBox, &scopeFilterBox, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
@@ -603,7 +612,7 @@ void ParallaxEditor::resized()
     scopePill.setBounds (290, 6, 56, 22);
     phasePill.setBounds (350, 6, 54, 22);
 
-    const int pageHeights[] = { 378, 336, 282, 240 };
+    const int pageHeights[] = { 378, 384, 282, 240 };
     panelBounds = juce::Rectangle<int> (getWidth() - 290, 38, 280, pageHeights[juce::jlimit (0, 3, panelPage)]);
 
     auto inner = panelBounds.reduced (14, 12);
@@ -664,6 +673,10 @@ void ParallaxEditor::resized()
 
         nextLabel (col);                                // Sharpness
         sharpnessBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Color intensity
+        boostBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
         nextLabel (col);                                // FFT size
@@ -808,16 +821,22 @@ void ParallaxEditor::rebuildColourLut()
     lutCustom = s.customColour.load();
     lutFloor = s.floorStyle.load();
     lutSharp = s.sharpness.load();
+    lutBoost = juce::jlimit (0, 2, s.colourBoost.load());
 
     for (size_t i = 0; i < colourLut.size(); ++i)
     {
         const float t = (float) i / 255.0f;
-        auto c = colourMapSample (lutMap, juce::Colour (lutCustom), t);
+        // colour intensity: lift the quiet colours and make them richer, so the colours stand out
+        auto c = colourMapSample (lutMap, juce::Colour (lutCustom), std::pow (t, boostGamma[lutBoost]));
+
+        if (lutBoost > 0)
+            c = juce::Colour::fromHSV (c.getHue(), juce::jmin (1.0f, c.getSaturation() * boostSaturation[lutBoost]),
+                                       c.getBrightness(), 1.0f);
 
         // pure black floor: where there is no sound the picture fades to true black, whatever the colour map
         if (lutFloor != 0)
         {
-            const float u = juce::jlimit (0.0f, 1.0f, t / 0.22f);
+            const float u = juce::jlimit (0.0f, 1.0f, t / 0.07f);
             c = juce::Colours::black.interpolatedWith (c, u * u * (3.0f - 2.0f * u));
         }
 
@@ -1066,7 +1085,8 @@ void ParallaxEditor::timerCallback()
         // colour map or range changed? colour the whole picture again
         const int rangeIndex = juce::jlimit (0, 2, settings.range.load());
         if (settings.colourMap.load() != lutMap || settings.customColour.load() != lutCustom || rangeIndex != lutRange
-            || settings.floorStyle.load() != lutFloor || settings.sharpness.load() != lutSharp)
+            || settings.floorStyle.load() != lutFloor || settings.sharpness.load() != lutSharp
+            || juce::jlimit (0, 2, settings.colourBoost.load()) != lutBoost)
         {
             rebuildColourLut();
             repaintSpectrogramFromLevels();
@@ -1705,8 +1725,8 @@ void ParallaxEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (panelBounds.toFloat(), 10.0f, 1.0f);
 
         // which labels belong to the current page
-        const int firstLabels[] = { 0, 6, 12, 15 };
-        const int lastLabels[]  = { 5, 11, 14, 18 };
+        const int firstLabels[] = { 0, 6, 13, 16 };
+        const int lastLabels[]  = { 5, 12, 15, 19 };
         const int page = juce::jlimit (0, 3, panelPage);
 
         g.setColour (juce::Colours::white.withAlpha (0.7f));

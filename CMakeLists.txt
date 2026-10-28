@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project(SpectrumAnalyzer VERSION 0.3.0)
+project(SpectrumAnalyzer VERSION 0.9.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,9 +20,11 @@ FetchContent_MakeAvailable(JUCE)
 juce_add_plugin(SpectrumAnalyzer
     COMPANY_NAME "Mugen"
     PLUGIN_MANUFACTURER_CODE Mugn
-    PLUGIN_CODE Span
+    PLUGIN_CODE Prlx
     FORMATS VST3
-    PRODUCT_NAME "Spectrum Analyzer"
+    PLUGIN_NAME "Mugen Parallax"
+    PRODUCT_NAME "Mugen Parallax"
+    DESCRIPTION "Spectrogram, scope, goniometer and correlation meter"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE

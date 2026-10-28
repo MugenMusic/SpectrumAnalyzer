@@ -135,7 +135,8 @@ public:
 
         // spectrogram
         std::atomic<int>      floorStyle      { 1 };            // 0 = colour map, 1 = pure black where there is no sound
-        std::atomic<int>      sharpness       { 1 };            // 0 = off, 1 = soft, 2 = medium, 3 = crisp
+        std::atomic<int>      sharpness       { 2 };            // 0 = off, 1 = soft, 2 = medium, 3 = crisp
+        std::atomic<int>      colourBoost     { 1 };            // 0 = natural, 1 = vivid, 2 = intense
         std::atomic<int>      fftSizeIndex    { 1 };            // 0..3 = 2048, 4096, 8192, 16384
         std::atomic<int>      speed           { 1 };            // scroll: 0 = slow, 1 = medium, 2 = fast
         std::atomic<int>      range           { 1 };            // 0 = 60 dB, 1 = 90 dB, 2 = 120 dB

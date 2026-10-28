@@ -263,6 +263,7 @@ private:
     int lutRange = -1;
     int lutFloor = -1;
     int lutSharp = -1;
+    int lutBoost = -1;
 
     // scope: input (bass) and sidechain (kick)
     ScopeBuffer scopeData {}, scopeDataSide {};
@@ -289,14 +290,14 @@ private:
     int panelPage = 0;
 
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
-                   floorBox, sharpnessBox, fftBox, speedBox, rangeBox, tiltBox,
+                   floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox,
                    gonioStyleBox, gonioGainBox, corrSpeedBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio;
     juce::Slider thicknessSlider;
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
-    std::array<juce::Rectangle<int>, 19> labelRects;
-    std::array<juce::String, 19> labelTexts;
+    std::array<juce::Rectangle<int>, 20> labelRects;
+    std::array<juce::String, 20> labelTexts;
 
     // mouse position
     juce::Point<float> hoverPos;

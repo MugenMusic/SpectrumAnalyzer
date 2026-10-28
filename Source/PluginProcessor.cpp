@@ -208,6 +208,7 @@ void ParallaxProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("lineThickness",        (double) settings.lineThickness.load());
     xml.setAttribute ("floorStyle",           settings.floorStyle.load());
     xml.setAttribute ("sharpness",            settings.sharpness.load());
+    xml.setAttribute ("colourBoost",          settings.colourBoost.load());
     xml.setAttribute ("fftSizeIndex",         settings.fftSizeIndex.load());
     xml.setAttribute ("speed",                settings.speed.load());
     xml.setAttribute ("range",                settings.range.load());
@@ -245,7 +246,8 @@ void ParallaxProcessor::setStateInformation (const void* data, int sizeInBytes)
             settings.background          = xml->getIntAttribute ("background", 1);
             settings.lineThickness       = (float) xml->getDoubleAttribute ("lineThickness", 1.6);
             settings.floorStyle          = xml->getIntAttribute ("floorStyle", 1);
-            settings.sharpness           = xml->getIntAttribute ("sharpness", 1);
+            settings.sharpness           = xml->getIntAttribute ("sharpness", 2);
+            settings.colourBoost         = xml->getIntAttribute ("colourBoost", 1);
             settings.fftSizeIndex        = xml->getIntAttribute ("fftSizeIndex", 1);
             settings.speed               = xml->getIntAttribute ("speed", 1);
             settings.range               = xml->getIntAttribute ("range", 1);

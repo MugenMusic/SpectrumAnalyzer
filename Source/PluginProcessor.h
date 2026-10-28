@@ -144,6 +144,7 @@ public:
         // scope
         std::atomic<int>      scopeTime       { 10 };           // index in the scope time list (10 = 1/4 note)
         std::atomic<int>      scopeFilter     { 0 };            // index in scopeCutoffs (0 = off, the real signal)
+        std::atomic<float>    scopeOffsetMs   { 0.0f };         // scope: shifts the picture in time (beat sync), -100 ... +100 ms
         std::atomic<uint32_t> scopeColour     { 0xff35e0c2 };   // scope: input (bass)
         std::atomic<uint32_t> scopeColourSide { 0xffff9a3c };   // scope: sidechain (kick)
 
@@ -152,6 +153,9 @@ public:
         std::atomic<int>      gonioGain       { 0 };            // 0..3 = 0, +6, +12, +18 dB
         std::atomic<uint32_t> gonioColour     { 0xff3aa0ff };
         std::atomic<int>      corrSpeed       { 1 };            // 0 = fast, 1 = medium, 2 = slow
+        std::atomic<int>      corrScheme      { 0 };            // 0 classic, 1 neon, 2 sunset, 3 custom
+        std::atomic<uint32_t> corrColourNeg   { 0xffff4fb8 };   // custom: colour at -1 (opposite phase)
+        std::atomic<uint32_t> corrColourPos   { 0xff35e0c2 };   // custom: colour at +1 (mono)
 
         // signature
         std::atomic<int>      signatureStyle      { 0 };        // 0 = logo + wordmark, 1 = wordmark, 2 = classic text

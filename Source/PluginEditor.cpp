@@ -190,9 +190,12 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
                    juce::String ("Color intensity"), juce::String ("FFT size"), juce::String ("Scroll speed"),
                    juce::String ("Range"), juce::String ("Tilt"),
                    juce::String ("Scope window"), juce::String ("Scope filter"),
+                   juce::String ("Scope offset (beat sync)"),
                    juce::String ("Scope colors (input / sidechain)"),
                    juce::String ("Goniometer style"), juce::String ("Goniometer gain"),
-                   juce::String ("Goniometer color"), juce::String ("Correlation speed") };
+                   juce::String ("Goniometer color"), juce::String ("Correlation speed"),
+                   juce::String ("Correlation colors"),
+                   juce::String ("Custom: out of phase / in phase") };
 
     // header: show / hide sections
     spectrogramPill.setToggleState (s.showSpectrogram.load(), juce::dontSendNotification);
@@ -211,6 +214,9 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     phasePill.setToggleState (s.showPhase.load(), juce::dontSendNotification);
     phasePill.onClick = [this] { audioProcessor.settings.showPhase = phasePill.getToggleState(); repaint(); };
     addAndMakeVisible (phasePill);
+
+    freezePill.onClick = [this] { frozen = freezePill.getToggleState(); repaint(); };
+    addAndMakeVisible (freezePill);
 
     // "Settings" button with gear icon
     settingsButton.onClick = [this] { updatePanelVisibility(); };
@@ -362,6 +368,23 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeFilterBox.onChange = [this] { audioProcessor.settings.scopeFilter = scopeFilterBox.getSelectedId() - 1; };
     addChildComponent (scopeFilterBox);
 
+    scopeOffsetSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    scopeOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
+    scopeOffsetSlider.setRange (-100.0, 100.0, 0.5);
+    scopeOffsetSlider.setTextValueSuffix (" ms");
+    scopeOffsetSlider.setDoubleClickReturnValue (true, 0.0);
+    scopeOffsetSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.25f));
+    scopeOffsetSlider.setColour (juce::Slider::trackColourId, juce::Colours::white.withAlpha (0.85f));
+    scopeOffsetSlider.setColour (juce::Slider::thumbColourId, juce::Colours::white);
+    scopeOffsetSlider.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white.withAlpha (0.85f));
+    scopeOffsetSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    scopeOffsetSlider.setValue ((double) s.scopeOffsetMs.load(), juce::dontSendNotification);
+    scopeOffsetSlider.onValueChange = [this]
+    {
+        audioProcessor.settings.scopeOffsetMs = (float) scopeOffsetSlider.getValue();
+    };
+    addChildComponent (scopeOffsetSlider);
+
     swatchesScopeA.onPick = [this] (juce::Colour c)
     {
         audioProcessor.settings.scopeColour = c.getARGB();
@@ -401,6 +424,30 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     corrSpeedBox.setSelectedId (juce::jlimit (0, 2, s.corrSpeed.load()) + 1, juce::dontSendNotification);
     corrSpeedBox.onChange = [this] { audioProcessor.settings.corrSpeed = corrSpeedBox.getSelectedId() - 1; };
     addChildComponent (corrSpeedBox);
+
+    corrSchemeBox.addItem ("Classic (red - green)", 1);
+    corrSchemeBox.addItem ("Neon (pink - cyan)", 2);
+    corrSchemeBox.addItem ("Sunset (purple - orange)", 3);
+    corrSchemeBox.addItem ("Custom (2 colors)", 4);
+    corrSchemeBox.setSelectedId (juce::jlimit (0, 3, s.corrScheme.load()) + 1, juce::dontSendNotification);
+    corrSchemeBox.onChange = [this] { audioProcessor.settings.corrScheme = corrSchemeBox.getSelectedId() - 1; };
+    addChildComponent (corrSchemeBox);
+
+    swatchesCorrNeg.setSelectedFromColour (juce::Colour (s.corrColourNeg.load()));
+    swatchesCorrNeg.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.corrColourNeg = c.getARGB();
+        corrSchemeBox.setSelectedId (4, juce::sendNotification);
+    };
+    addChildComponent (swatchesCorrNeg);
+
+    swatchesCorrPos.setSelectedFromColour (juce::Colour (s.corrColourPos.load()));
+    swatchesCorrPos.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.corrColourPos = c.getARGB();
+        corrSchemeBox.setSelectedId (4, juce::sendNotification);
+    };
+    addChildComponent (swatchesCorrPos);
 
     rebuildColourLut();
     repaintSpectrogramFromLevels();
@@ -487,9 +534,10 @@ void ParallaxEditor::updatePanelVisibility()
 
     show ({ &floorBox, &sharpnessBox, &boostBox, &fftBox, &speedBox, &rangeBox, &tiltBox }, open && panelPage == 1);
 
-    show ({ &scopeTimeBox, &scopeFilterBox, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
+    show ({ &scopeTimeBox, &scopeFilterBox, &scopeOffsetSlider, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
-    show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox }, open && panelPage == 3);
+    show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
+          open && panelPage == 3);
 
     resized();
     repaint();
@@ -612,8 +660,9 @@ void ParallaxEditor::resized()
     spectrogramPill.setBounds (196, 6, 90, 22);
     scopePill.setBounds (290, 6, 56, 22);
     phasePill.setBounds (350, 6, 54, 22);
+    freezePill.setBounds (410, 6, 64, 22);
 
-    const int pageHeights[] = { 378, 384, 282, 240 };
+    const int pageHeights[] = { 378, 384, 332, 360 };
     panelBounds = juce::Rectangle<int> (getWidth() - 290, 38, 280, pageHeights[juce::jlimit (0, 3, panelPage)]);
 
     auto inner = panelBounds.reduced (14, 12);
@@ -708,6 +757,10 @@ void ParallaxEditor::resized()
         scopeFilterBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
+        nextLabel (col);                                // Scope offset
+        scopeOffsetSlider.setBounds (col.removeFromTop (22));
+        col.removeFromTop (8);
+
         nextLabel (col);                                // Scope colors
         swatchesScopeA.setBounds (col.removeFromTop (24));
         col.removeFromTop (4);
@@ -735,6 +788,16 @@ void ParallaxEditor::resized()
 
         nextLabel (col);                                // Correlation speed
         corrSpeedBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Correlation colors
+        corrSchemeBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Custom colors
+        swatchesCorrNeg.setBounds (col.removeFromTop (24));
+        col.removeFromTop (4);
+        swatchesCorrPos.setBounds (col.removeFromTop (24));
     }
 }
 
@@ -963,9 +1026,13 @@ void ParallaxEditor::updateScope()
     {
         // exact position of "now" on the beat grid, then the start of the current window on that grid
         const double nowPpq = host.ppqStart + (double) (nowAbs - host.absStart) / samplesPerQuarter;
-        const double startPpq = std::floor (nowPpq / quarters) * quarters;
+        // offset: moves the picture in time (positive = to the right). The window that is current is the one
+        // whose shifted start has already been reached.
+        const int64_t offsetSamples = (int64_t) std::llround ((double) settings.scopeOffsetMs.load() * 0.001 * fs);
+        const double startPpq = std::floor ((nowPpq + (double) offsetSamples / samplesPerQuarter) / quarters) * quarters;
 
-        startAbs = nowAbs - (int64_t) std::llround ((nowPpq - startPpq) * samplesPerQuarter);
+        const int64_t gridStartAbs = nowAbs - (int64_t) std::llround ((nowPpq - startPpq) * samplesPerQuarter);
+        startAbs = gridStartAbs - offsetSamples;
         filledRaw = juce::jlimit<int64_t> (0, windowSamples, nowAbs - startAbs);
     }
     else
@@ -1208,8 +1275,11 @@ void ParallaxEditor::timerCallback()
 
         // how many columns this frame (0.5 = one every two frames, 2 = two per frame)
         columnAccumulator += columnsPerFrame[speedIndex];
-        const int count = (int) columnAccumulator;
+        int count = (int) columnAccumulator;
         columnAccumulator -= (float) count;
+
+        if (frozen)
+            count = 0;                                              // standing still
 
         const int hop = (int) std::lround (audioProcessor.getCurrentSampleRate() / 30.0);
 
@@ -1262,7 +1332,7 @@ void ParallaxEditor::timerCallback()
     }
 
     // ---- scope
-    if (settings.showScope.load())
+    if (settings.showScope.load() && ! frozen)
         updateScope();
 
     // ---- goniometer and correlation
@@ -1289,6 +1359,24 @@ void ParallaxEditor::timerCallback()
     }
 
     repaint();
+}
+
+// Colour of the correlation meter at a value from -1 (opposite phase) to +1 (mono)
+juce::Colour ParallaxEditor::corrColourFor (float c) const
+{
+    const auto& s = audioProcessor.settings;
+    const int scheme = juce::jlimit (0, 3, s.corrScheme.load());
+
+    if (scheme == 0)
+        return correlationColour (c);
+
+    juce::Colour negative, positive;
+
+    if (scheme == 1)      { negative = juce::Colour (0xffff4fb8); positive = juce::Colour (0xff3ad0ff); }   // neon
+    else if (scheme == 2) { negative = juce::Colour (0xff8a5cff); positive = juce::Colour (0xffff9a3c); }   // sunset
+    else                  { negative = juce::Colour (s.corrColourNeg.load()); positive = juce::Colour (s.corrColourPos.load()); }
+
+    return negative.interpolatedWith (positive, juce::jlimit (0.0f, 1.0f, (c + 1.0f) * 0.5f));
 }
 
 // Colour of the signature taken from the colour map
@@ -1423,6 +1511,13 @@ void ParallaxEditor::drawSpectrogram (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (0.14f));
     g.drawRoundedRectangle (plot, 8.0f, 1.0f);
 
+    if (frozen)
+    {
+        g.setColour (juce::Colour (0xffffb84a));
+        g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
+        g.drawText ("FROZEN", plot.toNearestInt().reduced (10, 6).removeFromTop (14), juce::Justification::centredRight);
+    }
+
     // frequency grid and labels
     const float freqs[]      = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
     const char* freqLabels[] = { "20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k" };
@@ -1547,6 +1642,13 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
             entry ("Sidechain", colourSide);
 
         entry ("Input", colourInput);
+    }
+
+    if (frozen)
+    {
+        g.setColour (juce::Colour (0xffffb84a));
+        g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
+        g.drawText ("FROZEN", area.toNearestInt().reduced (8, 4).removeFromBottom (14), juce::Justification::centredRight);
     }
 
     if (scopeCount < 2)
@@ -1696,7 +1798,7 @@ void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> 
     drawCard (g, area);
 
     const float value = juce::jlimit (-1.0f, 1.0f, corrShown);
-    const juce::Colour valueColour = correlationColour (value);
+    const juce::Colour valueColour = corrColourFor (value);
 
     auto inner = area.toNearestInt().reduced (14, 10);
 
@@ -1733,7 +1835,7 @@ void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> 
 
         if (lit)
         {
-            const auto c = correlationColour (segmentValue);
+            const auto c = corrColourFor (segmentValue);
             g.setColour (c.withAlpha (0.20f));
             g.fillRoundedRectangle (block.expanded (1.5f, 2.0f), 2.0f);     // glow
             g.setColour (c);
@@ -1741,7 +1843,7 @@ void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> 
         }
         else
         {
-            g.setColour (correlationColour (segmentValue).withAlpha (0.16f));
+            g.setColour (corrColourFor (segmentValue).withAlpha (0.16f));
             g.fillRoundedRectangle (block, 1.5f);
         }
     }
@@ -1833,8 +1935,8 @@ void ParallaxEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (panelBounds.toFloat(), 10.0f, 1.0f);
 
         // which labels belong to the current page
-        const int firstLabels[] = { 0, 6, 13, 16 };
-        const int lastLabels[]  = { 5, 12, 15, 19 };
+        const int firstLabels[] = { 0, 6, 13, 17 };
+        const int lastLabels[]  = { 5, 12, 16, 22 };
         const int page = juce::jlimit (0, 3, panelPage);
 
         g.setColour (juce::Colours::white.withAlpha (0.7f));

@@ -237,6 +237,7 @@ private:
     void drawGoniometer (juce::Graphics& g, juce::Rectangle<float> area);
     void drawCorrelation (juce::Graphics& g, juce::Rectangle<float> area);
 
+    juce::Colour corrColourFor (float correlationValue) const;
     void enforceScopeColours();
     void updatePanelVisibility();
 
@@ -284,6 +285,8 @@ private:
     PillToggle spectrogramPill { juce::String ("Spectrogram") };
     PillToggle scopePill       { juce::String ("Scope") };
     PillToggle phasePill       { juce::String ("Phase") };
+    PillToggle freezePill      { juce::String ("Freeze") };
+    bool frozen = false;                                 // spectrogram and scope stand still
 
     // settings panel
     GearButton settingsButton;
@@ -293,12 +296,13 @@ private:
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox,
-                   gonioStyleBox, gonioGainBox, corrSpeedBox;
-    SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio;
-    juce::Slider thicknessSlider;
+                   gonioStyleBox, gonioGainBox, corrSpeedBox, corrSchemeBox;
+    SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
+              swatchesCorrNeg, swatchesCorrPos;
+    juce::Slider thicknessSlider, scopeOffsetSlider;
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
-    std::array<juce::Rectangle<int>, 20> labelRects;
-    std::array<juce::String, 20> labelTexts;
+    std::array<juce::Rectangle<int>, 23> labelRects;
+    std::array<juce::String, 23> labelTexts;
 
     // mouse position
     juce::Point<float> hoverPos;

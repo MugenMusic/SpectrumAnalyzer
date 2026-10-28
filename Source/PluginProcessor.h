@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdint>
 
-// Simple second-order filter (used for the loudness K-weighting and the scope low-pass)
+// Simple second-order filter (used for the scope low-pass)
 struct Biquad
 {
     double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
@@ -50,8 +50,8 @@ struct HostInfo
     int64_t absStart = 0;         // absolute sample count at the start of the block
 };
 
-// Audio part: receives the sound (and the sidechain), keeps the latest samples, measures loudness
-// and lets the sound pass untouched.
+// Audio part: receives the sound (and the sidechain), keeps the latest samples, measures the
+// stereo correlation and lets the sound pass untouched.
 class SpectrumAnalyzerProcessor : public juce::AudioProcessor
 {
 public:
@@ -89,8 +89,9 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Spectrum: copies the latest `count` samples of a channel (0 = left, 1 = right), oldest first
-    void copyLatestSamples (float* destination, int channel, int count) const;
+    // Copies `count` samples of a channel (0 = left, 1 = right), oldest first, ending `offset`
+    // samples before the most recent one (count + offset must not exceed maxFftSize)
+    void copyLatestSamples (float* destination, int channel, int count, int offset = 0) const;
     double getCurrentSampleRate() const { return currentSampleRate.load(); }
 
     // Scope: low-passed, decimated mono signals. channel 0 = input, 1 = sidechain; k = decimated index
@@ -114,49 +115,50 @@ public:
         return hostInfo;
     }
 
-    // Loudness (ITU-R BS.1770 / EBU R128), read by the interface
-    std::atomic<float> loudnessMomentary  { -120.0f };    // LUFS, 400 ms
-    std::atomic<float> loudnessShortTerm  { -120.0f };    // LUFS, 3 s
-    std::atomic<float> loudnessIntegrated { -120.0f };    // LUFS, gated, since the last reset
-    std::atomic<float> samplePeakDb       { -120.0f };    // dBFS, highest sample since the last reset
-    std::atomic<bool>  resetLoudnessRequested { false };
-    std::atomic<float> peakSincePoll { 0.0f };            // linear peak since the interface last asked
-    std::atomic<uint32_t> clipCount { 0 };                // samples at or above 0 dBFS since the last reset
-    std::atomic<bool>  resetClipRequested { false };
+    // Stereo correlation between left and right: -1 (opposite phase) ... 0 ... +1 (identical / mono)
+    std::atomic<float> correlation { 1.0f };
 
     // Visual settings (changed in the interface, saved with the project)
     struct Settings
     {
-        std::atomic<int>      colourMode      { 0 };            // 0 = single colour, 1 = rainbow (Mix mode)
-        std::atomic<uint32_t> singleColour    { 0xff35e0c2 };   // colour of the Mix curve
-        std::atomic<uint32_t> colourStereoA   { 0xff3aa0ff };   // colour of curve A (left / mid)
-        std::atomic<uint32_t> colourB         { 0xffff4fb8 };   // colour of curve B (right / side)
-        std::atomic<int>      fillStyle       { 0 };            // 0 = gradient, 1 = solid, 2 = line only
-        std::atomic<float>    lineThickness   { 1.6f };
-        std::atomic<int>      background      { 0 };            // 0..3
-        std::atomic<bool>     animate         { false };
-        std::atomic<bool>     peakHold        { false };
-        std::atomic<int>      tilt            { 0 };            // 0 = flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct
-        std::atomic<int>      speed           { 1 };            // 0 = fast, 1 = medium, 2 = slow
-        std::atomic<int>      range           { 1 };            // 0 = 60 dB, 1 = 90 dB, 2 = 120 dB
-        std::atomic<int>      stereoMode      { 0 };            // 0 = mix, 1 = left/right, 2 = mid/side
-        std::atomic<int>      fftSizeIndex    { 1 };            // 0..3 = 2048, 4096, 8192, 16384
-        std::atomic<bool>     showAnalyzer    { true };
+        // what is shown
+        std::atomic<bool>     showSpectrogram { true };
         std::atomic<bool>     showScope       { false };
-        std::atomic<bool>     showLoudness    { false };
+        std::atomic<bool>     showPhase       { true };         // goniometer + correlation meter
+
+        // look
+        std::atomic<int>      colourMap       { 0 };            // 0 magma, 1 inferno, 2 viridis, 3 plasma, 4 ice,
+                                                                // 5 fire, 6 rainbow, 7 grayscale, 8 custom
+        std::atomic<uint32_t> customColour    { 0xff35e0c2 };
+        std::atomic<int>      background      { 0 };            // 0..3
+        std::atomic<float>    lineThickness   { 1.6f };
+
+        // spectrogram
+        std::atomic<int>      channelMode     { 0 };            // 0 = mix, 1 = left, 2 = right, 3 = side
+        std::atomic<int>      fftSizeIndex    { 1 };            // 0..3 = 2048, 4096, 8192, 16384
+        std::atomic<int>      speed           { 1 };            // scroll: 0 = slow, 1 = medium, 2 = fast
+        std::atomic<int>      range           { 1 };            // 0 = 60 dB, 1 = 90 dB, 2 = 120 dB
+        std::atomic<int>      tilt            { 1 };            // 0 = flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct
+
+        // scope
         std::atomic<int>      scopeTime       { 10 };           // index in the scope time list (10 = 1/4 note)
         std::atomic<int>      scopeFilter     { 2 };            // index in scopeCutoffs (2 = 200 Hz)
         std::atomic<uint32_t> scopeColour     { 0xff35e0c2 };   // scope: input (bass)
         std::atomic<uint32_t> scopeColourSide { 0xffff9a3c };   // scope: sidechain (kick)
-        std::atomic<int>      meterMode       { 0 };            // 0 = gradient (green-yellow-red), 1 = solid colour
-        std::atomic<uint32_t> meterColour     { 0xff7be04a };
+
+        // goniometer and correlation meter
+        std::atomic<int>      gonioStyle      { 0 };            // 0 = dots, 1 = lines
+        std::atomic<int>      gonioGain       { 0 };            // 0..3 = 0, +6, +12, +18 dB
+        std::atomic<uint32_t> gonioColour     { 0xff3aa0ff };
+        std::atomic<int>      corrSpeed       { 1 };            // 0 = fast, 1 = medium, 2 = slow
+
+        // signature
+        std::atomic<int>      signatureStyle      { 0 };        // 0 = logo + wordmark, 1 = wordmark, 2 = classic text
+        std::atomic<int>      signatureColourMode { 0 };        // 0 = follow colour map, 1 = white, 2 = solid
+        std::atomic<uint32_t> signatureColour     { 0xff35e0c2 };
     } settings;
 
 private:
-    void setupKFilter (double sampleRate);
-    void resetLoudnessState();
-    void finishSubBlock();
-
     std::array<std::atomic<float>, maxFftSize> ringL;
     std::array<std::atomic<float>, maxFftSize> ringR;
     std::array<std::atomic<float>, scopeRingSize> scopeRingMain;
@@ -174,18 +176,8 @@ private:
     mutable juce::SpinLock hostLock;
     HostInfo hostInfo;
 
-    // loudness measurement (audio thread only)
-    static constexpr int histBins = 751;                    // -70.0 ... +5.0 LUFS in 0.1 steps
-    Biquad kShelf[2], kHighPass[2];                         // K-weighting, one set per channel
-    double subBlockSumSq = 0.0;                             // energy of the current 100 ms block
-    int subBlockCount = 0;
-    int subBlockLength = 4800;
-    std::array<double, 30> subEnergies {};                  // last 3 s in 100 ms steps
-    int subWrite = 0;
-    int subFilled = 0;
-    std::array<double, histBins> histEnergy {};
-    std::array<double, histBins> histCount {};
-    double peakLinear = 0.0;
+    // correlation (audio thread only): running averages of L*L, R*R and L*R
+    double corrLL = 0.0, corrRR = 0.0, corrLR = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpectrumAnalyzerProcessor)
 };

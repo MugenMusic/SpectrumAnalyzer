@@ -183,7 +183,7 @@ public:
     }
 };
 
-// Visual part: spectrum analyzer, scope, loudness meters and the settings panel.
+// Visual part: spectrogram, scope, goniometer + correlation meter and the settings panel.
 class SpectrumAnalyzerEditor : public juce::AudioProcessorEditor,
                                private juce::Timer
 {
@@ -197,44 +197,50 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
-    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     static constexpr int maxFftSize = SpectrumAnalyzerProcessor::maxFftSize;
     static constexpr int maxBins = maxFftSize / 2;
+    static constexpr int spectrogramCols = 1024;       // history kept (columns)
+    static constexpr int spectrogramRows = 512;        // frequency resolution of the picture
+    static constexpr int gonioSize = 320;              // goniometer picture (pixels)
     using Spectrum = std::array<float, maxBins>;
     using ScopeBuffer = std::array<float, SpectrumAnalyzerProcessor::scopeRingSize / 2>;
 
     void timerCallback() override;
     void rebuildFft (int newSize);
-    void updateSpectrum (const float* samples, Spectrum& smoothedOut, Spectrum& peaksOut,
-                         float attack, float release, bool peaksOn);
+    void computeLevels (const float* samples);
+    void addSpectrogramColumn();
+    void rebuildColourLut();
+    void repaintSpectrogramFromLevels();
     void updateScope();
+    void updateGoniometer();
     float levelAt (const Spectrum& data, float f0, float f1, float binHz) const;
-    juce::ColourGradient makeHorizontalGradient (juce::Rectangle<float> area, float alpha) const;
+    juce::ColourGradient makeColourMapGradient (juce::Rectangle<float> area, float alpha) const;
 
-    // layout (the analyzer, the scope and the meters share the window)
+    // layout (spectrogram, scope and the phase column share the window)
     juce::Rectangle<float> getContentBounds() const;
     juce::Rectangle<float> getMainArea() const;
     float getScopeHeight (juce::Rectangle<float> mainArea) const;
-    juce::Rectangle<float> getAnalyzerArea() const;
+    juce::Rectangle<float> getSpectrogramArea() const;
     juce::Rectangle<float> getPlotBounds() const;
     juce::Rectangle<float> getScopeBounds() const;
-    juce::Rectangle<float> getMetersBounds() const;
-    juce::Rectangle<int> getResetRect() const;
-    juce::Rectangle<int> getClipRect() const;
+    juce::Rectangle<float> getPhaseColumn() const;
+    juce::Rectangle<float> getGoniometerBounds() const;
+    juce::Rectangle<float> getCorrelationBounds() const;
 
-    void drawAnalyzer (juce::Graphics& g);
+    void drawSignature (juce::Graphics& g);
+    void drawSpectrogram (juce::Graphics& g);
     void drawScope (juce::Graphics& g, juce::Rectangle<float> area);
-    void drawMeters (juce::Graphics& g, juce::Rectangle<float> area);
+    void drawGoniometer (juce::Graphics& g, juce::Rectangle<float> area);
+    void drawCorrelation (juce::Graphics& g, juce::Rectangle<float> area);
 
-    void enforceDistinctColours();
-    void updateSwatchSelection();
+    void enforceScopeColours();
     void updatePanelVisibility();
 
     SpectrumAnalyzerProcessor& audioProcessor;
 
-    // current analysis size (changes with the "FFT size" setting)
+    // analysis (size changes with the "FFT size" setting)
     int fftSize = 4096;
     int numBins = 2048;
     std::unique_ptr<juce::dsp::FFT> fft;
@@ -243,10 +249,17 @@ private:
     std::array<float, maxFftSize * 2> fftData {};
     std::array<float, maxFftSize> bufL {};
     std::array<float, maxFftSize> bufR {};
+    Spectrum levels {};                                  // dB per FFT bin, latest analysis
 
-    // curve A = mix / left / mid, curve B = right / side
-    Spectrum smoothedA {}, smoothedB {}, peaksA {}, peaksB {};
-    int lastStereoMode = 0;
+    // spectrogram: a picture used as a circular buffer of columns, plus the dB value of every pixel
+    juce::Image spectrogramImage;
+    std::vector<float> spectrogramLevels;
+    int spectrogramWriteCol = 0;
+    float columnAccumulator = 0.0f;
+    std::array<juce::Colour, 256> colourLut;
+    int lutMap = -1;
+    juce::uint32 lutCustom = 0;
+    int lutRange = -1;
 
     // scope: input (bass) and sidechain (kick)
     ScopeBuffer scopeData {}, scopeDataSide {};
@@ -256,46 +269,38 @@ private:
     bool scopeSideActive = false;
     juce::String scopeLabel;
 
+    // goniometer and correlation
+    juce::Image gonioImage;
+    float corrShown = 1.0f;
+    float corrMinHold = 1.0f;
+    int corrMinFrames = 0;
+
     // header: show / hide sections
-    PillToggle analyzerPill { juce::String ("Analyzer") };
-    PillToggle scopePill    { juce::String ("Scope") };
-    PillToggle metersPill   { juce::String ("Meters") };
+    PillToggle spectrogramPill { juce::String ("Spectrogram") };
+    PillToggle scopePill       { juce::String ("Scope") };
+    PillToggle phasePill       { juce::String ("Phase") };
 
     // settings panel
     GearButton settingsButton;
-    juce::TextButton tabLook, tabAnalyzer, tabScope, tabMeter;
+    juce::TextButton tabLook, tabSpectro, tabScope, tabPhase;
     int panelPage = 0;
 
-    juce::ComboBox modeBox, fillBox, backgroundBox, tiltBox, speedBox, rangeBox, channelsBox, fftBox,
-                   scopeTimeBox, scopeFilterBox, meterModeBox;
-    SwatchRow swatches, swatchesStereoA, swatchesB, swatchesScopeA, swatchesScopeB, swatchesMeter;
-    juce::Slider hueSlider, thicknessSlider;
-    juce::ToggleButton animateToggle, peakToggle;
-    juce::Rectangle<int> panelBounds, scopeHintRect;
-    std::array<juce::Rectangle<int>, 16> labelRects;
-    std::array<juce::String, 16> labelTexts;
-
-    // legend (two-curve modes): click a name to hide / show that curve
-    juce::Rectangle<int> legendA, legendB;
-    bool showA = true, showB = true;
-
-    float hueOffset = 0.0f;
-
-    // meters: live peak, peak-hold markers and the clipping flash
-    std::array<float, 4> meterHold { { -120.0f, -120.0f, -120.0f, -120.0f } };
-    std::array<int, 4> meterHoldFrames { { 0, 0, 0, 0 } };
-    float meterPeakLive = -120.0f;
-    uint32_t lastClipCount = 0;
-    int clipFlashFrames = 0;
+    juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
+                   channelsBox, fftBox, speedBox, rangeBox, tiltBox,
+                   scopeTimeBox, scopeFilterBox,
+                   gonioStyleBox, gonioGainBox, corrSpeedBox;
+    SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio;
+    juce::Slider thicknessSlider;
+    juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
+    std::array<juce::Rectangle<int>, 18> labelRects;
+    std::array<juce::String, 18> labelTexts;
 
     // mouse position
     juce::Point<float> hoverPos;
     bool hoverActive = false;
 
-    // readout text (stabilised so it does not jitter)
+    // readout text (updated a few times per second so it does not jitter)
     juce::String readoutLine1, readoutLine2;
-    float readoutLevelA = -120.0f;
-    float readoutLevelB = -120.0f;
     float lastReadoutX = -1.0f;
     int readoutTick = 0;
 

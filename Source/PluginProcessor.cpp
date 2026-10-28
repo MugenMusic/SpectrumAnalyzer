@@ -15,8 +15,6 @@ SpectrumAnalyzerProcessor::SpectrumAnalyzerProcessor()
         s.store (0.0f);
     for (auto& s : scopeRingSide)
         s.store (0.0f);
-
-    setupKFilter (44100.0);
 }
 
 void SpectrumAnalyzerProcessor::prepareToPlay (double sampleRate, int)
@@ -31,9 +29,7 @@ void SpectrumAnalyzerProcessor::prepareToPlay (double sampleRate, int)
         scopeLpSide[i].reset();
     }
 
-    subBlockLength = juce::jmax (1, (int) std::lround (0.1 * sampleRate));
-    setupKFilter (sampleRate);
-    resetLoudnessState();
+    corrLL = corrRR = corrLR = 0.0;
 }
 
 bool SpectrumAnalyzerProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -52,141 +48,6 @@ bool SpectrumAnalyzerProcessor::isBusesLayoutSupported (const BusesLayout& layou
         || sidechain == juce::AudioChannelSet::stereo();
 }
 
-// K-weighting filters from ITU-R BS.1770 (shelving filter + high-pass), for any sample rate
-void SpectrumAnalyzerProcessor::setupKFilter (double fs)
-{
-    const double pi = juce::MathConstants<double>::pi;
-
-    // stage 1: high shelf
-    double f0 = 1681.974450955533;
-    double G  = 3.999843853973347;
-    double Q  = 0.7071752369554196;
-    double K  = std::tan (pi * f0 / fs);
-    const double Vh = std::pow (10.0, G / 20.0);
-    const double Vb = std::pow (Vh, 0.4996667741545416);
-    const double a0 = 1.0 + K / Q + K * K;
-
-    Biquad shelf;
-    shelf.b0 = (Vh + Vb * K / Q + K * K) / a0;
-    shelf.b1 = 2.0 * (K * K - Vh) / a0;
-    shelf.b2 = (Vh - Vb * K / Q + K * K) / a0;
-    shelf.a1 = 2.0 * (K * K - 1.0) / a0;
-    shelf.a2 = (1.0 - K / Q + K * K) / a0;
-
-    // stage 2: high-pass
-    f0 = 38.13547087602444;
-    Q  = 0.5003270373238773;
-    K  = std::tan (pi * f0 / fs);
-    const double a0h = 1.0 + K / Q + K * K;
-
-    Biquad hp;
-    hp.b0 = 1.0;
-    hp.b1 = -2.0;
-    hp.b2 = 1.0;
-    hp.a1 = 2.0 * (K * K - 1.0) / a0h;
-    hp.a2 = (1.0 - K / Q + K * K) / a0h;
-
-    for (int ch = 0; ch < 2; ++ch)
-    {
-        kShelf[ch] = shelf;
-        kHighPass[ch] = hp;
-    }
-}
-
-void SpectrumAnalyzerProcessor::resetLoudnessState()
-{
-    for (int ch = 0; ch < 2; ++ch)
-    {
-        kShelf[ch].reset();
-        kHighPass[ch].reset();
-    }
-
-    subBlockSumSq = 0.0;
-    subBlockCount = 0;
-    subEnergies.fill (0.0);
-    subWrite = 0;
-    subFilled = 0;
-    histEnergy.fill (0.0);
-    histCount.fill (0.0);
-    peakLinear = 0.0;
-
-    loudnessMomentary  = -120.0f;
-    loudnessShortTerm  = -120.0f;
-    loudnessIntegrated = -120.0f;
-    samplePeakDb       = -120.0f;
-    peakSincePoll      = 0.0f;
-    clipCount          = 0;
-}
-
-// Called every 100 ms: updates momentary, short-term and integrated loudness
-void SpectrumAnalyzerProcessor::finishSubBlock()
-{
-    const double energy = subBlockSumSq / (double) subBlockLength;
-    subBlockSumSq = 0.0;
-    subBlockCount = 0;
-
-    subEnergies[(size_t) subWrite] = energy;
-    subWrite = (subWrite + 1) % 30;
-    subFilled = juce::jmin (subFilled + 1, 30);
-
-    auto meanOfLast = [this] (int n)
-    {
-        n = juce::jmin (n, subFilled);
-        double sum = 0.0;
-        for (int k = 1; k <= n; ++k)
-            sum += subEnergies[(size_t) ((subWrite - k + 30) % 30)];
-        return sum / (double) n;
-    };
-
-    auto toLoudness = [] (double e)
-    {
-        return e > 1.0e-12 ? juce::jmax (-120.0, -0.691 + 10.0 * std::log10 (e)) : -120.0;
-    };
-
-    const double momentaryEnergy  = meanOfLast (4);     // 400 ms
-    const double shortTermEnergy  = meanOfLast (30);    // 3 s
-
-    loudnessMomentary.store ((float) toLoudness (momentaryEnergy));
-    loudnessShortTerm.store ((float) toLoudness (shortTermEnergy));
-
-    // integrated: 400 ms blocks, absolute gate at -70 LUFS, relative gate 10 LU below the average
-    if (subFilled >= 4)
-    {
-        const double blockLoudness = toLoudness (momentaryEnergy);
-
-        if (blockLoudness >= -70.0)
-        {
-            const int index = juce::jlimit (0, histBins - 1, (int) std::lround ((blockLoudness + 70.0) * 10.0));
-            histEnergy[(size_t) index] += momentaryEnergy;
-            histCount[(size_t) index] += 1.0;
-        }
-
-        double totalEnergy = 0.0, totalCount = 0.0;
-        for (int i = 0; i < histBins; ++i)
-        {
-            totalEnergy += histEnergy[(size_t) i];
-            totalCount  += histCount[(size_t) i];
-        }
-
-        if (totalCount > 0.0)
-        {
-            const double relativeThreshold = toLoudness (totalEnergy / totalCount) - 10.0;
-
-            double gatedEnergy = 0.0, gatedCount = 0.0;
-            for (int i = 0; i < histBins; ++i)
-            {
-                if (-70.0 + 0.1 * (double) i >= relativeThreshold)
-                {
-                    gatedEnergy += histEnergy[(size_t) i];
-                    gatedCount  += histCount[(size_t) i];
-                }
-            }
-
-            loudnessIntegrated.store (gatedCount > 0.0 ? (float) toLoudness (gatedEnergy / gatedCount) : -120.0f);
-        }
-    }
-}
-
 void SpectrumAnalyzerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -197,12 +58,6 @@ void SpectrumAnalyzerProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
     const int numSamples  = mainBuffer.getNumSamples();
     if (numChannels == 0 || numSamples == 0)
         return;
-
-    if (resetLoudnessRequested.exchange (false))
-        resetLoudnessState();
-
-    if (resetClipRequested.exchange (false))
-        clipCount = 0;
 
     const float* left  = mainBuffer.getReadPointer (0);
     const float* right = numChannels > 1 ? mainBuffer.getReadPointer (1) : left;
@@ -283,6 +138,11 @@ void SpectrumAnalyzerProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
             hostInfo = info;
     }
 
+    // correlation: running averages with a time constant chosen in the settings
+    static const double correlationTimes[] = { 0.1, 0.5, 2.0 };
+    const double tau = correlationTimes[juce::jlimit (0, 2, settings.corrSpeed.load())];
+    const double alpha = 1.0 - std::exp (-1.0 / (tau * currentSampleRate.load()));
+
     // Keeps the latest samples in circular buffers. The sound is NOT changed.
     const int decimation = scopeDecimation.load();
 
@@ -293,8 +153,15 @@ void SpectrumAnalyzerProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
         ringL[(size_t) (a & (maxFftSize - 1))].store (left[i],  std::memory_order_relaxed);
         ringR[(size_t) (a & (maxFftSize - 1))].store (right[i], std::memory_order_relaxed);
 
+        // correlation
+        const double l = (double) left[i];
+        const double r = (double) right[i];
+        corrLL += alpha * (l * l - corrLL);
+        corrRR += alpha * (r * r - corrRR);
+        corrLR += alpha * (l * r - corrLR);
+
         // scope signals: mono sum, low-passed
-        const double inputMono = 0.5 * ((double) left[i] + (double) right[i]);
+        const double inputMono = 0.5 * (l + r);
         const double inputFiltered = scopeLpMain[1].process (scopeLpMain[0].process (inputMono));
 
         double sideFiltered = 0.0;
@@ -314,79 +181,47 @@ void SpectrumAnalyzerProcessor::processBlock (juce::AudioBuffer<float>& buffer, 
 
     absWrite.store (absStart + numSamples, std::memory_order_release);
 
-    // Loudness: K-weighting, then the energy is collected in 100 ms blocks
-    const int measuredChannels = (numChannels > 1) ? 2 : 1;
-    double blockPeak = 0.0;
-    uint32_t blockClips = 0;
-
-    for (int i = 0; i < numSamples; ++i)
-    {
-        double energy = 0.0;
-
-        for (int ch = 0; ch < measuredChannels; ++ch)
-        {
-            const double x = (double) (ch == 0 ? left[i] : right[i]);
-            peakLinear = juce::jmax (peakLinear, std::abs (x));
-            blockPeak = juce::jmax (blockPeak, std::abs (x));
-
-            if (std::abs (x) >= 0.99999)
-                ++blockClips;
-
-            const double k = kHighPass[ch].process (kShelf[ch].process (x));
-            energy += k * k;
-        }
-
-        subBlockSumSq += energy;
-
-        if (++subBlockCount >= subBlockLength)
-            finishSubBlock();
-    }
-
-    if (blockClips > 0)
-        clipCount.fetch_add (blockClips, std::memory_order_relaxed);
-
-    if ((float) blockPeak > peakSincePoll.load (std::memory_order_relaxed))
-        peakSincePoll.store ((float) blockPeak, std::memory_order_relaxed);
-
-    samplePeakDb.store (peakLinear > 1.0e-6 ? (float) (20.0 * std::log10 (peakLinear)) : -120.0f);
+    const double denominator = std::sqrt (corrLL * corrRR);
+    if (denominator > 1.0e-9)
+        correlation.store ((float) juce::jlimit (-1.0, 1.0, corrLR / denominator), std::memory_order_relaxed);
 }
 
-void SpectrumAnalyzerProcessor::copyLatestSamples (float* destination, int channel, int count) const
+void SpectrumAnalyzerProcessor::copyLatestSamples (float* destination, int channel, int count, int offset) const
 {
     const auto& ring = (channel == 0) ? ringL : ringR;
-    const int64_t end = absWrite.load (std::memory_order_acquire);
+    const int64_t end = absWrite.load (std::memory_order_acquire) - offset;
 
     for (int i = 0; i < count; ++i)
-        destination[i] = ring[(size_t) ((end - count + i + maxFftSize) & (maxFftSize - 1))]
+        destination[i] = ring[(size_t) ((end - count + i + (int64_t) maxFftSize * 4) & (maxFftSize - 1))]
                              .load (std::memory_order_relaxed);
 }
 
 void SpectrumAnalyzerProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     juce::XmlElement xml ("MugenSpectrumSettings");
-    xml.setAttribute ("colourMode",      settings.colourMode.load());
-    xml.setAttribute ("singleColour",    juce::Colour (settings.singleColour.load()).toString());
-    xml.setAttribute ("colourStereoA",   juce::Colour (settings.colourStereoA.load()).toString());
-    xml.setAttribute ("colourB",         juce::Colour (settings.colourB.load()).toString());
-    xml.setAttribute ("fillStyle",       settings.fillStyle.load());
-    xml.setAttribute ("lineThickness",   (double) settings.lineThickness.load());
-    xml.setAttribute ("background",      settings.background.load());
-    xml.setAttribute ("animate",         settings.animate.load() ? 1 : 0);
-    xml.setAttribute ("peakHold",        settings.peakHold.load() ? 1 : 0);
-    xml.setAttribute ("tilt",            settings.tilt.load());
-    xml.setAttribute ("speed",           settings.speed.load());
-    xml.setAttribute ("range",           settings.range.load());
-    xml.setAttribute ("stereoMode",      settings.stereoMode.load());
-    xml.setAttribute ("fftSizeIndex",    settings.fftSizeIndex.load());
-    xml.setAttribute ("showAnalyzer",    settings.showAnalyzer.load() ? 1 : 0);
-    xml.setAttribute ("showScope",       settings.showScope.load() ? 1 : 0);
-    xml.setAttribute ("showLoudness",    settings.showLoudness.load() ? 1 : 0);
-    xml.setAttribute ("scopeTime",       settings.scopeTime.load());
-    xml.setAttribute ("scopeFilter",     settings.scopeFilter.load());
-    xml.setAttribute ("scopeColour",     juce::Colour (settings.scopeColour.load()).toString());
-    xml.setAttribute ("scopeColourSide", juce::Colour (settings.scopeColourSide.load()).toString());
-    xml.setAttribute ("meterMode",       settings.meterMode.load());
-    xml.setAttribute ("meterColour",     juce::Colour (settings.meterColour.load()).toString());
+    xml.setAttribute ("showSpectrogram",      settings.showSpectrogram.load() ? 1 : 0);
+    xml.setAttribute ("showScope",            settings.showScope.load() ? 1 : 0);
+    xml.setAttribute ("showPhase",            settings.showPhase.load() ? 1 : 0);
+    xml.setAttribute ("colourMap",            settings.colourMap.load());
+    xml.setAttribute ("customColour",         juce::Colour (settings.customColour.load()).toString());
+    xml.setAttribute ("background",           settings.background.load());
+    xml.setAttribute ("lineThickness",        (double) settings.lineThickness.load());
+    xml.setAttribute ("channelMode",          settings.channelMode.load());
+    xml.setAttribute ("fftSizeIndex",         settings.fftSizeIndex.load());
+    xml.setAttribute ("speed",                settings.speed.load());
+    xml.setAttribute ("range",                settings.range.load());
+    xml.setAttribute ("tilt",                 settings.tilt.load());
+    xml.setAttribute ("scopeTime",            settings.scopeTime.load());
+    xml.setAttribute ("scopeFilter",          settings.scopeFilter.load());
+    xml.setAttribute ("scopeColour",          juce::Colour (settings.scopeColour.load()).toString());
+    xml.setAttribute ("scopeColourSide",      juce::Colour (settings.scopeColourSide.load()).toString());
+    xml.setAttribute ("gonioStyle",           settings.gonioStyle.load());
+    xml.setAttribute ("gonioGain",            settings.gonioGain.load());
+    xml.setAttribute ("gonioColour",          juce::Colour (settings.gonioColour.load()).toString());
+    xml.setAttribute ("corrSpeed",            settings.corrSpeed.load());
+    xml.setAttribute ("signatureStyle",       settings.signatureStyle.load());
+    xml.setAttribute ("signatureColourMode",  settings.signatureColourMode.load());
+    xml.setAttribute ("signatureColour",      juce::Colour (settings.signatureColour.load()).toString());
     copyXmlToBinary (xml, destData);
 }
 
@@ -401,29 +236,29 @@ void SpectrumAnalyzerProcessor::setStateInformation (const void* data, int sizeI
                 return juce::Colour::fromString (xml->getStringAttribute (name, fallback)).getARGB();
             };
 
-            settings.colourMode      = xml->getIntAttribute ("colourMode", 0);
-            settings.singleColour    = colourOf ("singleColour",    "ff35e0c2");
-            settings.colourStereoA   = colourOf ("colourStereoA",   "ff3aa0ff");
-            settings.colourB         = colourOf ("colourB",         "ffff4fb8");
-            settings.fillStyle       = xml->getIntAttribute ("fillStyle", 0);
-            settings.lineThickness   = (float) xml->getDoubleAttribute ("lineThickness", 1.6);
-            settings.background      = xml->getIntAttribute ("background", 0);
-            settings.animate         = xml->getIntAttribute ("animate", 0) != 0;
-            settings.peakHold        = xml->getIntAttribute ("peakHold", 0) != 0;
-            settings.tilt            = xml->getIntAttribute ("tilt", 0);
-            settings.speed           = xml->getIntAttribute ("speed", 1);
-            settings.range           = xml->getIntAttribute ("range", 1);
-            settings.stereoMode      = xml->getIntAttribute ("stereoMode", 0);
-            settings.fftSizeIndex    = xml->getIntAttribute ("fftSizeIndex", 1);
-            settings.showAnalyzer    = xml->getIntAttribute ("showAnalyzer", 1) != 0;
-            settings.showScope       = xml->getIntAttribute ("showScope", 0) != 0;
-            settings.showLoudness    = xml->getIntAttribute ("showLoudness", 0) != 0;
-            settings.scopeTime       = xml->getIntAttribute ("scopeTime", 10);
-            settings.scopeFilter     = xml->getIntAttribute ("scopeFilter", 2);
-            settings.scopeColour     = colourOf ("scopeColour",     "ff35e0c2");
-            settings.scopeColourSide = colourOf ("scopeColourSide", "ffff9a3c");
-            settings.meterMode       = xml->getIntAttribute ("meterMode", 0);
-            settings.meterColour     = colourOf ("meterColour",     "ff7be04a");
+            settings.showSpectrogram     = xml->getIntAttribute ("showSpectrogram", 1) != 0;
+            settings.showScope           = xml->getIntAttribute ("showScope", 0) != 0;
+            settings.showPhase           = xml->getIntAttribute ("showPhase", 1) != 0;
+            settings.colourMap           = xml->getIntAttribute ("colourMap", 0);
+            settings.customColour        = colourOf ("customColour", "ff35e0c2");
+            settings.background          = xml->getIntAttribute ("background", 0);
+            settings.lineThickness       = (float) xml->getDoubleAttribute ("lineThickness", 1.6);
+            settings.channelMode         = xml->getIntAttribute ("channelMode", 0);
+            settings.fftSizeIndex        = xml->getIntAttribute ("fftSizeIndex", 1);
+            settings.speed               = xml->getIntAttribute ("speed", 1);
+            settings.range               = xml->getIntAttribute ("range", 1);
+            settings.tilt                = xml->getIntAttribute ("tilt", 1);
+            settings.scopeTime           = xml->getIntAttribute ("scopeTime", 10);
+            settings.scopeFilter         = xml->getIntAttribute ("scopeFilter", 2);
+            settings.scopeColour         = colourOf ("scopeColour", "ff35e0c2");
+            settings.scopeColourSide     = colourOf ("scopeColourSide", "ffff9a3c");
+            settings.gonioStyle          = xml->getIntAttribute ("gonioStyle", 0);
+            settings.gonioGain           = xml->getIntAttribute ("gonioGain", 0);
+            settings.gonioColour         = colourOf ("gonioColour", "ff3aa0ff");
+            settings.corrSpeed           = xml->getIntAttribute ("corrSpeed", 1);
+            settings.signatureStyle      = xml->getIntAttribute ("signatureStyle", 0);
+            settings.signatureColourMode = xml->getIntAttribute ("signatureColourMode", 0);
+            settings.signatureColour     = colourOf ("signatureColour", "ff35e0c2");
         }
     }
 }

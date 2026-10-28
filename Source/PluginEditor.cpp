@@ -4,16 +4,17 @@
 
 namespace
 {
+    constexpr const char* pluginVersionText = "v0.9";
+
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
     constexpr float floorDb = -120.0f;   // lowest level the analysis keeps
     constexpr float maxDb   = 0.0f;
 
-    constexpr float attackTable[]  = { 0.8f, 0.5f, 0.3f };    // fast, medium, slow
-    constexpr float releaseTable[] = { 0.3f, 0.12f, 0.05f };
-    constexpr float tiltTable[]    = { 0.0f, 3.0f, 4.5f };    // dB per octave
-    constexpr float rangeTable[]   = { -60.0f, -90.0f, -120.0f };
-    constexpr float peakFallDb     = 0.3f;                    // per frame (about 9 dB/s)
+    constexpr float rangeTable[]         = { -60.0f, -90.0f, -120.0f };
+    constexpr float tiltTable[]          = { 0.0f, 3.0f, 4.5f };       // dB per octave
+    constexpr float columnsPerFrame[]    = { 0.5f, 1.0f, 2.0f };       // spectrogram scroll: slow, medium, fast
+    constexpr float gonioGainDb[]        = { 0.0f, 6.0f, 12.0f, 18.0f };
 
     // scope window: a fixed time, or a note length that follows the tempo of the DAW
     // (quarters < 0 means "bars": -1 = one bar, -2 = two bars)
@@ -27,13 +28,14 @@ namespace
     };
     constexpr int numScopeOptions = 14;
 
-    constexpr float meterColumnWidth = 230.0f;
-    constexpr float meterMinDb = -48.0f;
+    constexpr float phaseColumnWidth = 270.0f;
 
     const juce::Colour backgrounds[] = { juce::Colour (0xff101418),   // graphite
                                          juce::Colour (0xff000000),   // black
                                          juce::Colour (0xff0b1226),   // midnight blue
                                          juce::Colour (0xff170f26) }; // dark purple
+
+    const juce::Colour gonioBackground (0xff0b0f14);
 
     juce::String frequencyText (float f)
     {
@@ -52,35 +54,117 @@ namespace
         return juce::String (names[index]) + juce::String (octave);
     }
 
-    // colour of a meter segment: green (low) -> yellow -> orange -> red (0 dB, clipping)
-    juce::Colour colourForDb (float db)
+    // ---- colour maps -------------------------------------------------------------------------
+    struct MapStop { float pos; int r, g, b; };
+
+    const MapStop magmaStops[] = { { 0.00f, 0, 0, 4 }, { 0.13f, 28, 16, 68 }, { 0.25f, 79, 18, 123 }, { 0.38f, 129, 37, 129 },
+                                   { 0.50f, 181, 54, 122 }, { 0.63f, 229, 80, 100 }, { 0.75f, 251, 135, 97 },
+                                   { 0.88f, 254, 194, 135 }, { 1.00f, 252, 253, 191 } };
+    const MapStop infernoStops[] = { { 0.00f, 0, 0, 4 }, { 0.13f, 31, 12, 72 }, { 0.25f, 85, 15, 109 }, { 0.38f, 136, 34, 106 },
+                                     { 0.50f, 186, 54, 85 }, { 0.63f, 227, 89, 51 }, { 0.75f, 249, 140, 10 },
+                                     { 0.88f, 249, 201, 50 }, { 1.00f, 252, 255, 164 } };
+    const MapStop viridisStops[] = { { 0.00f, 68, 1, 84 }, { 0.13f, 72, 40, 120 }, { 0.25f, 62, 74, 137 }, { 0.38f, 49, 104, 142 },
+                                     { 0.50f, 38, 130, 142 }, { 0.63f, 31, 158, 137 }, { 0.75f, 53, 183, 121 },
+                                     { 0.88f, 109, 205, 89 }, { 1.00f, 253, 231, 37 } };
+    const MapStop plasmaStops[] = { { 0.00f, 13, 8, 135 }, { 0.13f, 75, 3, 161 }, { 0.25f, 125, 3, 168 }, { 0.38f, 168, 34, 150 },
+                                    { 0.50f, 203, 70, 121 }, { 0.63f, 229, 107, 93 }, { 0.75f, 248, 148, 65 },
+                                    { 0.88f, 253, 195, 40 }, { 1.00f, 240, 249, 33 } };
+    const MapStop iceStops[]     = { { 0.00f, 0, 0, 0 }, { 0.30f, 10, 30, 90 }, { 0.60f, 30, 140, 220 },
+                                     { 0.85f, 130, 230, 250 }, { 1.00f, 255, 255, 255 } };
+    const MapStop fireStops[]    = { { 0.00f, 0, 0, 0 }, { 0.25f, 120, 10, 0 }, { 0.50f, 230, 70, 0 },
+                                     { 0.75f, 255, 170, 0 }, { 1.00f, 255, 255, 200 } };
+    const MapStop rainbowStops[] = { { 0.00f, 0, 0, 60 }, { 0.20f, 0, 60, 255 }, { 0.40f, 0, 220, 255 }, { 0.55f, 60, 255, 80 },
+                                     { 0.70f, 255, 240, 0 }, { 0.85f, 255, 60, 0 }, { 1.00f, 255, 255, 255 } };
+    const MapStop grayStops[]    = { { 0.00f, 0, 0, 0 }, { 1.00f, 255, 255, 255 } };
+
+    template <size_t N>
+    juce::Colour colourFromStops (const MapStop (&stops)[N], float t)
     {
-        struct Stop { float db; juce::uint32 argb; };
-        static const Stop stops[] = { { -48.0f, 0xff1fc86e }, { -24.0f, 0xff63d84a }, { -14.0f, 0xffc4e04a },
-                                      { -9.0f,  0xffffd84a }, { -5.0f,  0xffff9a3c }, { -2.0f,  0xffff5a3a },
-                                      { -0.5f,  0xffff2d2d } };
+        t = juce::jlimit (stops[0].pos, stops[N - 1].pos, t);
 
-        if (db <= stops[0].db)
-            return juce::Colour (stops[0].argb);
-
-        for (int i = 1; i < 7; ++i)
+        for (size_t i = 1; i < N; ++i)
         {
-            if (db <= stops[i].db)
+            if (t <= stops[i].pos)
             {
-                const float t = (db - stops[i - 1].db) / (stops[i].db - stops[i - 1].db);
-                return juce::Colour (stops[i - 1].argb).interpolatedWith (juce::Colour (stops[i].argb), t);
+                const float u = (t - stops[i - 1].pos) / (stops[i].pos - stops[i - 1].pos);
+
+                auto mix = [u] (int a, int b)
+                {
+                    return (juce::uint8) juce::jlimit (0, 255, (int) std::lround ((float) a + u * (float) (b - a)));
+                };
+
+                return juce::Colour (mix (stops[i - 1].r, stops[i].r),
+                                     mix (stops[i - 1].g, stops[i].g),
+                                     mix (stops[i - 1].b, stops[i].b));
             }
         }
 
-        return juce::Colour (stops[6].argb);
+        return juce::Colour ((juce::uint8) stops[N - 1].r, (juce::uint8) stops[N - 1].g, (juce::uint8) stops[N - 1].b);
     }
 
-    juce::String meterText (float value)
+    // t = 0 (quiet) ... 1 (loud)
+    juce::Colour colourMapSample (int map, juce::Colour custom, float t)
     {
-        if (value <= -70.0f)
-            return "-inf";
+        switch (map)
+        {
+            case 0: return colourFromStops (magmaStops, t);
+            case 1: return colourFromStops (infernoStops, t);
+            case 2: return colourFromStops (viridisStops, t);
+            case 3: return colourFromStops (plasmaStops, t);
+            case 4: return colourFromStops (iceStops, t);
+            case 5: return colourFromStops (fireStops, t);
+            case 6: return colourFromStops (rainbowStops, t);
+            case 7: return colourFromStops (grayStops, t);
+            default: break;
+        }
 
-        return juce::String (value, 1);
+        // custom: black -> the chosen colour -> a light tint of it
+        t = juce::jlimit (0.0f, 1.0f, t);
+        if (t < 0.7f)
+            return juce::Colours::black.interpolatedWith (custom, t / 0.7f);
+
+        return custom.interpolatedWith (custom.interpolatedWith (juce::Colours::white, 0.75f), (t - 0.7f) / 0.3f);
+    }
+
+    // correlation: red (opposite phase) -> amber -> yellow -> green (in phase / mono)
+    juce::Colour correlationColour (float c)
+    {
+        static const MapStop stops[] = { { -1.0f, 255, 59, 59 }, { -0.3f, 255, 90, 60 }, { 0.0f, 255, 170, 60 },
+                                         { 0.3f, 255, 216, 74 }, { 0.6f, 150, 224, 74 }, { 1.0f, 61, 220, 132 } };
+        return colourFromStops (stops, c);
+    }
+
+    // infinity sign ("mugen" means infinity in Japanese), centred on 0,0
+    juce::Path makeInfinityPath (float width, float height)
+    {
+        juce::Path p;
+        const int steps = 90;
+
+        for (int i = 0; i <= steps; ++i)
+        {
+            const float t = juce::MathConstants<float>::twoPi * (float) i / (float) steps;
+            const float denominator = 1.0f + std::sin (t) * std::sin (t);
+            const float x = std::cos (t) / denominator;                          // -1 ... 1
+            const float y = std::sin (t) * std::cos (t) / denominator;           // -0.3536 ... 0.3536
+
+            const float px = x * width * 0.5f;
+            const float py = y / 0.35355f * height * 0.5f;
+
+            if (i == 0) p.startNewSubPath (px, py);
+            else        p.lineTo (px, py);
+        }
+
+        p.closeSubPath();
+        return p;
+    }
+
+    void drawCard (juce::Graphics& g, juce::Rectangle<float> area, float radius = 10.0f)
+    {
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.07f), 0.0f, area.getY(),
+                                                 juce::Colours::white.withAlpha (0.02f), 0.0f, area.getBottom(), false));
+        g.fillRoundedRectangle (area, radius);
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.drawRoundedRectangle (area, radius, 1.0f);
     }
 }
 
@@ -91,34 +175,37 @@ SpectrumAnalyzerEditor::SpectrumAnalyzerEditor (SpectrumAnalyzerProcessor& p)
     auto& s = audioProcessor.settings;
 
     rebuildFft (2048 << juce::jlimit (0, 3, s.fftSizeIndex.load()));
-    lastStereoMode = juce::jlimit (0, 2, s.stereoMode.load());
 
-    labelTexts = { juce::String ("Color mode"), juce::String ("Color (Mix)"),
-                   juce::String ("Stereo colors (L / Mid  -  R / Side)"),
-                   juce::String ("Fill"), juce::String ("Line thickness"), juce::String ("Background"),
-                   juce::String ("Tilt"), juce::String ("Speed"), juce::String ("Range"),
-                   juce::String ("Channels"), juce::String ("FFT size"),
+    spectrogramImage = juce::Image (juce::Image::ARGB, spectrogramCols, spectrogramRows, true);
+    spectrogramLevels.assign ((size_t) spectrogramCols * (size_t) spectrogramRows, floorDb);
+
+    labelTexts = { juce::String ("Color map"), juce::String ("Custom color (for the Custom map)"),
+                   juce::String ("Background"), juce::String ("Line thickness (scope, goniometer)"),
+                   juce::String ("Signature style"), juce::String ("Signature color"),
+                   juce::String ("Channels"), juce::String ("FFT size"), juce::String ("Scroll speed"),
+                   juce::String ("Range"), juce::String ("Tilt"),
                    juce::String ("Scope window"), juce::String ("Scope filter"),
                    juce::String ("Scope colors (input / sidechain)"),
-                   juce::String ("Meter style"), juce::String ("Meter color (solid)") };
+                   juce::String ("Goniometer style"), juce::String ("Goniometer gain"),
+                   juce::String ("Goniometer color"), juce::String ("Correlation speed") };
 
     // header: show / hide sections
-    analyzerPill.setToggleState (s.showAnalyzer.load(), juce::dontSendNotification);
-    analyzerPill.onClick = [this]
+    spectrogramPill.setToggleState (s.showSpectrogram.load(), juce::dontSendNotification);
+    spectrogramPill.onClick = [this]
     {
-        audioProcessor.settings.showAnalyzer = analyzerPill.getToggleState();
+        audioProcessor.settings.showSpectrogram = spectrogramPill.getToggleState();
         hoverActive = false;
         repaint();
     };
-    addAndMakeVisible (analyzerPill);
+    addAndMakeVisible (spectrogramPill);
 
     scopePill.setToggleState (s.showScope.load(), juce::dontSendNotification);
     scopePill.onClick = [this] { audioProcessor.settings.showScope = scopePill.getToggleState(); repaint(); };
     addAndMakeVisible (scopePill);
 
-    metersPill.setToggleState (s.showLoudness.load(), juce::dontSendNotification);
-    metersPill.onClick = [this] { audioProcessor.settings.showLoudness = metersPill.getToggleState(); repaint(); };
-    addAndMakeVisible (metersPill);
+    phasePill.setToggleState (s.showPhase.load(), juce::dontSendNotification);
+    phasePill.onClick = [this] { audioProcessor.settings.showPhase = phasePill.getToggleState(); repaint(); };
+    addAndMakeVisible (phasePill);
 
     // "Settings" button with gear icon
     settingsButton.onClick = [this] { updatePanelVisibility(); };
@@ -126,11 +213,11 @@ SpectrumAnalyzerEditor::SpectrumAnalyzerEditor (SpectrumAnalyzerProcessor& p)
 
     // tabs inside the settings panel
     tabLook.setButtonText ("Look");
-    tabAnalyzer.setButtonText ("Analyzer");
+    tabSpectro.setButtonText ("Spectro");
     tabScope.setButtonText ("Scope");
-    tabMeter.setButtonText ("Meter");
+    tabPhase.setButtonText ("Phase");
 
-    for (auto* tab : { &tabLook, &tabAnalyzer, &tabScope, &tabMeter })
+    for (auto* tab : { &tabLook, &tabSpectro, &tabScope, &tabPhase })
     {
         tab->setClickingTogglesState (true);
         tab->setRadioGroupId (101);
@@ -140,80 +227,35 @@ SpectrumAnalyzerEditor::SpectrumAnalyzerEditor (SpectrumAnalyzerProcessor& p)
     }
 
     tabLook.setToggleState (true, juce::dontSendNotification);
-    tabLook.onClick     = [this] { panelPage = 0; updatePanelVisibility(); };
-    tabAnalyzer.onClick = [this] { panelPage = 1; updatePanelVisibility(); };
-    tabScope.onClick    = [this] { panelPage = 2; updatePanelVisibility(); };
-    tabMeter.onClick    = [this] { panelPage = 3; updatePanelVisibility(); };
+    tabLook.onClick    = [this] { panelPage = 0; updatePanelVisibility(); };
+    tabSpectro.onClick = [this] { panelPage = 1; updatePanelVisibility(); };
+    tabScope.onClick   = [this] { panelPage = 2; updatePanelVisibility(); };
+    tabPhase.onClick   = [this] { panelPage = 3; updatePanelVisibility(); };
 
-    // ---- Look: colour of the spectrum (Mix mode): single colour or rainbow
-    modeBox.addItem ("Single color", 1);
-    modeBox.addItem ("Rainbow", 2);
-    modeBox.setSelectedId (s.colourMode.load() + 1, juce::dontSendNotification);
-    modeBox.onChange = [this]
+    // ---- Look: colour map, custom colour, background, line thickness, signature
+    const char* mapNames[] = { "Magma", "Inferno", "Viridis", "Plasma", "Ice", "Fire", "Rainbow", "Grayscale", "Custom color" };
+    for (int i = 0; i < 9; ++i)
+        colourMapBox.addItem (mapNames[i], i + 1);
+    colourMapBox.setSelectedId (juce::jlimit (0, 8, s.colourMap.load()) + 1, juce::dontSendNotification);
+    colourMapBox.onChange = [this] { audioProcessor.settings.colourMap = colourMapBox.getSelectedId() - 1; };
+    addChildComponent (colourMapBox);
+
+    swatchesCustom.setSelectedFromColour (juce::Colour (s.customColour.load()));
+    swatchesCustom.onPick = [this] (juce::Colour c)
     {
-        audioProcessor.settings.colourMode = modeBox.getSelectedId() - 1;
-        updateSwatchSelection();
-        enforceDistinctColours();
+        audioProcessor.settings.customColour = c.getARGB();
+        colourMapBox.setSelectedId (9, juce::sendNotification);
     };
-    addChildComponent (modeBox);
+    addChildComponent (swatchesCustom);
 
-    swatches.onPick = [this] (juce::Colour c)
-    {
-        audioProcessor.settings.singleColour = c.getARGB();
-        hueSlider.setValue ((double) c.getHue(), juce::dontSendNotification);
-        modeBox.setSelectedId (1, juce::sendNotification);
-        enforceDistinctColours();
-    };
-    addChildComponent (swatches);
+    backgroundBox.addItem ("Graphite", 1);
+    backgroundBox.addItem ("Black", 2);
+    backgroundBox.addItem ("Midnight blue", 3);
+    backgroundBox.addItem ("Dark purple", 4);
+    backgroundBox.setSelectedId (s.background.load() + 1, juce::dontSendNotification);
+    backgroundBox.onChange = [this] { audioProcessor.settings.background = backgroundBox.getSelectedId() - 1; };
+    addChildComponent (backgroundBox);
 
-    // any colour for Mix, using hue (the rainbow bar is drawn behind the slider)
-    hueSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    hueSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    hueSlider.setRange (0.0, 1.0, 0.001);
-    hueSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::transparentBlack);
-    hueSlider.setColour (juce::Slider::trackColourId, juce::Colours::transparentBlack);
-    hueSlider.setColour (juce::Slider::thumbColourId, juce::Colours::white);
-    hueSlider.setValue ((double) juce::Colour (s.singleColour.load()).getHue(), juce::dontSendNotification);
-    hueSlider.onValueChange = [this]
-    {
-        audioProcessor.settings.singleColour =
-            juce::Colour::fromHSV ((float) hueSlider.getValue(), 0.75f, 1.0f, 1.0f).getARGB();
-        swatches.clearSelection();
-        modeBox.setSelectedId (1, juce::sendNotification);
-        enforceDistinctColours();
-    };
-    addChildComponent (hueSlider);
-
-    // ---- Look: colours of the two-curve modes (Left/Right and Mid/Side share this pair)
-    swatchesStereoA.onPick = [this] (juce::Colour c)
-    {
-        audioProcessor.settings.colourStereoA = c.getARGB();
-        enforceDistinctColours();
-    };
-    addChildComponent (swatchesStereoA);
-
-    swatchesB.onPick = [this] (juce::Colour c)
-    {
-        audioProcessor.settings.colourB = c.getARGB();
-        enforceDistinctColours();
-    };
-    addChildComponent (swatchesB);
-
-    // animate rainbow
-    animateToggle.setButtonText ("Animate rainbow");
-    animateToggle.setToggleState (s.animate.load(), juce::dontSendNotification);
-    animateToggle.onClick = [this] { audioProcessor.settings.animate = animateToggle.getToggleState(); };
-    addChildComponent (animateToggle);
-
-    // fill style
-    fillBox.addItem ("Gradient", 1);
-    fillBox.addItem ("Solid", 2);
-    fillBox.addItem ("Line only", 3);
-    fillBox.setSelectedId (s.fillStyle.load() + 1, juce::dontSendNotification);
-    fillBox.onChange = [this] { audioProcessor.settings.fillStyle = fillBox.getSelectedId() - 1; };
-    addChildComponent (fillBox);
-
-    // line thickness
     thicknessSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     thicknessSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     thicknessSlider.setRange (0.5, 4.0, 0.1);
@@ -227,31 +269,48 @@ SpectrumAnalyzerEditor::SpectrumAnalyzerEditor (SpectrumAnalyzerProcessor& p)
     };
     addChildComponent (thicknessSlider);
 
-    // background
-    backgroundBox.addItem ("Graphite", 1);
-    backgroundBox.addItem ("Black", 2);
-    backgroundBox.addItem ("Midnight blue", 3);
-    backgroundBox.addItem ("Dark purple", 4);
-    backgroundBox.setSelectedId (s.background.load() + 1, juce::dontSendNotification);
-    backgroundBox.onChange = [this] { audioProcessor.settings.background = backgroundBox.getSelectedId() - 1; };
-    addChildComponent (backgroundBox);
+    signatureStyleBox.addItem ("Logo + wordmark", 1);
+    signatureStyleBox.addItem ("Wordmark only", 2);
+    signatureStyleBox.addItem ("Classic text", 3);
+    signatureStyleBox.setSelectedId (juce::jlimit (0, 2, s.signatureStyle.load()) + 1, juce::dontSendNotification);
+    signatureStyleBox.onChange = [this] { audioProcessor.settings.signatureStyle = signatureStyleBox.getSelectedId() - 1; };
+    addChildComponent (signatureStyleBox);
 
-    // ---- Analyzer page
-    peakToggle.setButtonText ("Peak hold");
-    peakToggle.setToggleState (s.peakHold.load(), juce::dontSendNotification);
-    peakToggle.onClick = [this] { audioProcessor.settings.peakHold = peakToggle.getToggleState(); };
-    addChildComponent (peakToggle);
+    signatureColourBox.addItem ("Follow color map", 1);
+    signatureColourBox.addItem ("White", 2);
+    signatureColourBox.addItem ("Solid color", 3);
+    signatureColourBox.setSelectedId (juce::jlimit (0, 2, s.signatureColourMode.load()) + 1, juce::dontSendNotification);
+    signatureColourBox.onChange = [this] { audioProcessor.settings.signatureColourMode = signatureColourBox.getSelectedId() - 1; };
+    addChildComponent (signatureColourBox);
 
-    tiltBox.addItem ("Flat (0 dB/oct)", 1);
-    tiltBox.addItem ("3 dB/oct", 2);
-    tiltBox.addItem ("4.5 dB/oct", 3);
-    tiltBox.setSelectedId (s.tilt.load() + 1, juce::dontSendNotification);
-    tiltBox.onChange = [this] { audioProcessor.settings.tilt = tiltBox.getSelectedId() - 1; };
-    addChildComponent (tiltBox);
+    swatchesSignature.setSelectedFromColour (juce::Colour (s.signatureColour.load()));
+    swatchesSignature.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.signatureColour = c.getARGB();
+        signatureColourBox.setSelectedId (3, juce::sendNotification);
+    };
+    addChildComponent (swatchesSignature);
 
-    speedBox.addItem ("Fast", 1);
+    // ---- Spectrogram page
+    channelsBox.addItem ("Mix (L+R)", 1);
+    channelsBox.addItem ("Left", 2);
+    channelsBox.addItem ("Right", 3);
+    channelsBox.addItem ("Side (L-R)", 4);
+    channelsBox.setSelectedId (juce::jlimit (0, 3, s.channelMode.load()) + 1, juce::dontSendNotification);
+    channelsBox.onChange = [this] { audioProcessor.settings.channelMode = channelsBox.getSelectedId() - 1; };
+    addChildComponent (channelsBox);
+
+    fftBox.addItem ("2048", 1);
+    fftBox.addItem ("4096", 2);
+    fftBox.addItem ("8192", 3);
+    fftBox.addItem ("16384", 4);
+    fftBox.setSelectedId (s.fftSizeIndex.load() + 1, juce::dontSendNotification);
+    fftBox.onChange = [this] { audioProcessor.settings.fftSizeIndex = fftBox.getSelectedId() - 1; };
+    addChildComponent (fftBox);
+
+    speedBox.addItem ("Slow (long history)", 1);
     speedBox.addItem ("Medium", 2);
-    speedBox.addItem ("Slow", 3);
+    speedBox.addItem ("Fast (short history)", 3);
     speedBox.setSelectedId (s.speed.load() + 1, juce::dontSendNotification);
     speedBox.onChange = [this] { audioProcessor.settings.speed = speedBox.getSelectedId() - 1; };
     addChildComponent (speedBox);
@@ -263,20 +322,12 @@ SpectrumAnalyzerEditor::SpectrumAnalyzerEditor (SpectrumAnalyzerProcessor& p)
     rangeBox.onChange = [this] { audioProcessor.settings.range = rangeBox.getSelectedId() - 1; };
     addChildComponent (rangeBox);
 
-    channelsBox.addItem ("Mix (mono)", 1);
-    channelsBox.addItem ("Left / Right", 2);
-    channelsBox.addItem ("Mid / Side", 3);
-    channelsBox.setSelectedId (s.stereoMode.load() + 1, juce::dontSendNotification);
-    channelsBox.onChange = [this] { audioProcessor.settings.stereoMode = channelsBox.getSelectedId() - 1; };
-    addChildComponent (channelsBox);
-
-    fftBox.addItem ("2048", 1);
-    fftBox.addItem ("4096", 2);
-    fftBox.addItem ("8192", 3);
-    fftBox.addItem ("16384", 4);
-    fftBox.setSelectedId (s.fftSizeIndex.load() + 1, juce::dontSendNotification);
-    fftBox.onChange = [this] { audioProcessor.settings.fftSizeIndex = fftBox.getSelectedId() - 1; };
-    addChildComponent (fftBox);
+    tiltBox.addItem ("Flat (0 dB/oct)", 1);
+    tiltBox.addItem ("3 dB/oct", 2);
+    tiltBox.addItem ("4.5 dB/oct", 3);
+    tiltBox.setSelectedId (s.tilt.load() + 1, juce::dontSendNotification);
+    tiltBox.onChange = [this] { audioProcessor.settings.tilt = tiltBox.getSelectedId() - 1; };
+    addChildComponent (tiltBox);
 
     // ---- Scope page: window (time or note length), filter, solid colours only
     for (int i = 0; i < numScopeOptions; ++i)
@@ -295,39 +346,52 @@ SpectrumAnalyzerEditor::SpectrumAnalyzerEditor (SpectrumAnalyzerProcessor& p)
     swatchesScopeA.onPick = [this] (juce::Colour c)
     {
         audioProcessor.settings.scopeColour = c.getARGB();
-        enforceDistinctColours();
+        enforceScopeColours();
     };
     addChildComponent (swatchesScopeA);
 
     swatchesScopeB.onPick = [this] (juce::Colour c)
     {
         audioProcessor.settings.scopeColourSide = c.getARGB();
-        enforceDistinctColours();
+        enforceScopeColours();
     };
     addChildComponent (swatchesScopeB);
 
-    // ---- Meter page: gradient or solid colour
-    meterModeBox.addItem ("Gradient (green - yellow - red)", 1);
-    meterModeBox.addItem ("Solid color", 2);
-    meterModeBox.setSelectedId (s.meterMode.load() + 1, juce::dontSendNotification);
-    meterModeBox.onChange = [this] { audioProcessor.settings.meterMode = meterModeBox.getSelectedId() - 1; };
-    addChildComponent (meterModeBox);
+    // ---- Phase page: goniometer and correlation meter
+    gonioStyleBox.addItem ("Dots", 1);
+    gonioStyleBox.addItem ("Lines", 2);
+    gonioStyleBox.setSelectedId (juce::jlimit (0, 1, s.gonioStyle.load()) + 1, juce::dontSendNotification);
+    gonioStyleBox.onChange = [this] { audioProcessor.settings.gonioStyle = gonioStyleBox.getSelectedId() - 1; };
+    addChildComponent (gonioStyleBox);
 
-    swatchesMeter.setSelectedFromColour (juce::Colour (s.meterColour.load()));
-    swatchesMeter.onPick = [this] (juce::Colour c)
-    {
-        audioProcessor.settings.meterColour = c.getARGB();
-        meterModeBox.setSelectedId (2, juce::sendNotification);
-    };
-    addChildComponent (swatchesMeter);
+    gonioGainBox.addItem ("0 dB", 1);
+    gonioGainBox.addItem ("+6 dB", 2);
+    gonioGainBox.addItem ("+12 dB", 3);
+    gonioGainBox.addItem ("+18 dB", 4);
+    gonioGainBox.setSelectedId (juce::jlimit (0, 3, s.gonioGain.load()) + 1, juce::dontSendNotification);
+    gonioGainBox.onChange = [this] { audioProcessor.settings.gonioGain = gonioGainBox.getSelectedId() - 1; };
+    addChildComponent (gonioGainBox);
 
-    updateSwatchSelection();
-    enforceDistinctColours();
+    swatchesGonio.setSelectedFromColour (juce::Colour (s.gonioColour.load()));
+    swatchesGonio.onPick = [this] (juce::Colour c) { audioProcessor.settings.gonioColour = c.getARGB(); };
+    addChildComponent (swatchesGonio);
+
+    corrSpeedBox.addItem ("Fast (0.1 s)", 1);
+    corrSpeedBox.addItem ("Medium (0.5 s)", 2);
+    corrSpeedBox.addItem ("Slow (2 s)", 3);
+    corrSpeedBox.setSelectedId (juce::jlimit (0, 2, s.corrSpeed.load()) + 1, juce::dontSendNotification);
+    corrSpeedBox.onChange = [this] { audioProcessor.settings.corrSpeed = corrSpeedBox.getSelectedId() - 1; };
+    addChildComponent (corrSpeedBox);
+
+    rebuildColourLut();
+    repaintSpectrogramFromLevels();
+
+    enforceScopeColours();
     updatePanelVisibility();
 
     setResizable (true, true);
-    setResizeLimits (700, 480, 1800, 1100);
-    setSize (880, 600);
+    setResizeLimits (780, 500, 1900, 1200);
+    setSize (940, 640);
 
     startTimerHz (30);   // refresh 30 times per second
 }
@@ -337,7 +401,7 @@ SpectrumAnalyzerEditor::~SpectrumAnalyzerEditor()
     stopTimer();
 }
 
-// Sets up the FFT for a new analysis size and clears the curves
+// Sets up the FFT for a new analysis size
 void SpectrumAnalyzerEditor::rebuildFft (int newSize)
 {
     fftSize = newSize;
@@ -352,97 +416,38 @@ void SpectrumAnalyzerEditor::rebuildFft (int newSize)
     window = std::make_unique<juce::dsp::WindowingFunction<float>> ((size_t) newSize,
                                                                     juce::dsp::WindowingFunction<float>::hann,
                                                                     false);
-
-    smoothedA.fill (floorDb);
-    smoothedB.fill (floorDb);
-    peaksA.fill (floorDb);
-    peaksB.fill (floorDb);
+    levels.fill (floorDb);
     lastReadoutX = -1.0f;
 }
 
-// In rainbow mode no Mix colour circle stays selected
-void SpectrumAnalyzerEditor::updateSwatchSelection()
-{
-    if (audioProcessor.settings.colourMode.load() == 1)
-        swatches.clearSelection();
-    else
-        swatches.setSelectedFromColour (juce::Colour (audioProcessor.settings.singleColour.load()));
-}
-
-// Colour rules:
-//  - the Left/Right and Mid/Side colours can never be the same as the solid colour of the spectrum (Mix),
-//    nor the same as each other;
-//  - the two scope colours (input and sidechain) can never be the same.
-// A colour that is not allowed is crossed out in the swatches, and changed automatically if needed.
-void SpectrumAnalyzerEditor::enforceDistinctColours()
+// The two scope colours (input and sidechain) can never be the same. A colour that is not
+// allowed is crossed out in the swatches, and changed automatically if needed.
+void SpectrumAnalyzerEditor::enforceScopeColours()
 {
     auto& s = audioProcessor.settings;
     const auto& palette = SwatchRow::palette();
 
-    auto sameColour = [] (juce::Colour a, juce::Colour b) { return a.getARGB() == b.getARGB(); };
+    const juce::Colour input (s.scopeColour.load());
+    juce::Colour side (s.scopeColourSide.load());
 
-    // keeps `wanted` if it is allowed, otherwise the first allowed colour of the palette
-    auto pick = [&] (juce::Colour wanted, const std::vector<juce::Colour>& forbidden)
+    if (side.getARGB() == input.getARGB())
     {
-        auto isForbidden = [&] (juce::Colour c)
-        {
-            for (const auto& f : forbidden)
-                if (sameColour (f, c))
-                    return true;
-            return false;
-        };
-
-        if (! isForbidden (wanted))
-            return wanted;
-
         for (const auto& c : palette)
-            if (! isForbidden (c))
-                return c;
-
-        return wanted;
-    };
-
-    // spectrum colour (solid) versus the two-curve colours
-    const bool mixSolid = (s.colourMode.load() == 0);
-    const juce::Colour mixColour (s.singleColour.load());
-
-    std::vector<juce::Colour> forbiddenA, forbiddenB;
-    if (mixSolid)
-    {
-        forbiddenA.push_back (mixColour);
-        forbiddenB.push_back (mixColour);
+        {
+            if (c.getARGB() != input.getARGB())
+            {
+                side = c;
+                break;
+            }
+        }
     }
 
-    const juce::Colour a = pick (juce::Colour (s.colourStereoA.load()), forbiddenA);
-    forbiddenB.push_back (a);
-    const juce::Colour b = pick (juce::Colour (s.colourB.load()), forbiddenB);
+    s.scopeColourSide = side.getARGB();
 
-    s.colourStereoA = a.getARGB();
-    s.colourB = b.getARGB();
-
-    std::vector<juce::Colour> disabledForA, disabledForB;
-    if (mixSolid)
-    {
-        disabledForA.push_back (mixColour);
-        disabledForB.push_back (mixColour);
-    }
-    disabledForA.push_back (b);
-    disabledForB.push_back (a);
-
-    swatchesStereoA.setDisabledColours (disabledForA);
-    swatchesB.setDisabledColours (disabledForB);
-    swatchesStereoA.setSelectedFromColour (a);
-    swatchesB.setSelectedFromColour (b);
-
-    // scope colours
-    const juce::Colour scopeInput (s.scopeColour.load());
-    const juce::Colour scopeSide = pick (juce::Colour (s.scopeColourSide.load()), { scopeInput });
-    s.scopeColourSide = scopeSide.getARGB();
-
-    swatchesScopeA.setDisabledColours ({ scopeSide });
-    swatchesScopeB.setDisabledColours ({ scopeInput });
-    swatchesScopeA.setSelectedFromColour (scopeInput);
-    swatchesScopeB.setSelectedFromColour (scopeSide);
+    swatchesScopeA.setDisabledColours ({ side });
+    swatchesScopeB.setDisabledColours ({ input });
+    swatchesScopeA.setSelectedFromColour (input);
+    swatchesScopeB.setSelectedFromColour (side);
 }
 
 // Shows the controls of the current page of the settings panel (or hides everything)
@@ -456,16 +461,16 @@ void SpectrumAnalyzerEditor::updatePanelVisibility()
             c->setVisible (visible);
     };
 
-    show ({ &tabLook, &tabAnalyzer, &tabScope, &tabMeter }, open);
+    show ({ &tabLook, &tabSpectro, &tabScope, &tabPhase }, open);
 
-    show ({ &modeBox, &swatches, &hueSlider, &swatchesStereoA, &swatchesB,
-            &animateToggle, &fillBox, &thicknessSlider, &backgroundBox }, open && panelPage == 0);
+    show ({ &colourMapBox, &swatchesCustom, &backgroundBox, &thicknessSlider,
+            &signatureStyleBox, &signatureColourBox, &swatchesSignature }, open && panelPage == 0);
 
-    show ({ &peakToggle, &tiltBox, &speedBox, &rangeBox, &channelsBox, &fftBox }, open && panelPage == 1);
+    show ({ &channelsBox, &fftBox, &speedBox, &rangeBox, &tiltBox }, open && panelPage == 1);
 
     show ({ &scopeTimeBox, &scopeFilterBox, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
-    show ({ &meterModeBox, &swatchesMeter }, open && panelPage == 3);
+    show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox }, open && panelPage == 3);
 
     resized();
     repaint();
@@ -480,13 +485,13 @@ juce::Rectangle<float> SpectrumAnalyzerEditor::getContentBounds() const
     return bounds;
 }
 
-// everything except the column of meters
+// everything except the phase column
 juce::Rectangle<float> SpectrumAnalyzerEditor::getMainArea() const
 {
     auto area = getContentBounds();
 
-    if (audioProcessor.settings.showLoudness.load())
-        area.removeFromRight (meterColumnWidth);
+    if (audioProcessor.settings.showPhase.load())
+        area.removeFromRight (phaseColumnWidth);
 
     return area;
 }
@@ -496,11 +501,11 @@ float SpectrumAnalyzerEditor::getScopeHeight (juce::Rectangle<float> mainArea) c
     return juce::jlimit (120.0f, juce::jmax (120.0f, mainArea.getHeight() - 150.0f), mainArea.getHeight() * 0.38f);
 }
 
-juce::Rectangle<float> SpectrumAnalyzerEditor::getAnalyzerArea() const
+juce::Rectangle<float> SpectrumAnalyzerEditor::getSpectrogramArea() const
 {
     const auto& s = audioProcessor.settings;
 
-    if (! s.showAnalyzer.load())
+    if (! s.showSpectrogram.load())
         return {};
 
     auto area = getMainArea();
@@ -511,16 +516,18 @@ juce::Rectangle<float> SpectrumAnalyzerEditor::getAnalyzerArea() const
     return area;
 }
 
+// the part of the spectrogram area that holds the picture (labels live in the margins)
 juce::Rectangle<float> SpectrumAnalyzerEditor::getPlotBounds() const
 {
-    const auto area = getAnalyzerArea();
+    const auto area = getSpectrogramArea();
 
     if (area.isEmpty())
         return {};
 
     auto plot = area.reduced (10.0f);
-    plot.removeFromLeft (30.0f);
+    plot.removeFromLeft (34.0f);
     plot.removeFromBottom (18.0f);
+    plot.removeFromRight (40.0f);
     return plot;
 }
 
@@ -533,50 +540,61 @@ juce::Rectangle<float> SpectrumAnalyzerEditor::getScopeBounds() const
 
     auto area = getMainArea();
 
-    if (s.showAnalyzer.load())
+    if (s.showSpectrogram.load())
         area = area.removeFromBottom (getScopeHeight (area));
 
     auto bounds = area.reduced (10.0f, 6.0f);
 
-    if (s.showAnalyzer.load())
-        bounds.removeFromLeft (30.0f);     // lines up with the analyzer plot
+    if (s.showSpectrogram.load())
+    {
+        bounds.removeFromLeft (34.0f);      // lines up with the spectrogram picture
+        bounds.removeFromRight (40.0f);
+    }
 
     return bounds;
 }
 
-juce::Rectangle<float> SpectrumAnalyzerEditor::getMetersBounds() const
+juce::Rectangle<float> SpectrumAnalyzerEditor::getPhaseColumn() const
 {
-    if (! audioProcessor.settings.showLoudness.load())
+    if (! audioProcessor.settings.showPhase.load())
         return {};
 
     auto content = getContentBounds();
-    return content.removeFromRight (meterColumnWidth).reduced (4.0f, 6.0f);
+    return content.removeFromRight (phaseColumnWidth).reduced (4.0f, 6.0f);
 }
 
-juce::Rectangle<int> SpectrumAnalyzerEditor::getResetRect() const
+juce::Rectangle<float> SpectrumAnalyzerEditor::getGoniometerBounds() const
 {
-    const auto inner = getMetersBounds().toNearestInt().reduced (12, 10);
-    return juce::Rectangle<int> (inner.getRight() - 46, inner.getY(), 46, 16);
+    auto column = getPhaseColumn();
+
+    if (column.isEmpty())
+        return {};
+
+    const float height = juce::jmax (150.0f, juce::jmin (column.getWidth(), column.getHeight() - 104.0f));
+    return column.removeFromTop (height);
 }
 
-juce::Rectangle<int> SpectrumAnalyzerEditor::getClipRect() const
+juce::Rectangle<float> SpectrumAnalyzerEditor::getCorrelationBounds() const
 {
-    const auto reset = getResetRect();
-    return juce::Rectangle<int> (reset.getX() - 8 - 64, reset.getY(), 64, 16);
+    auto column = getPhaseColumn();
+
+    if (column.isEmpty())
+        return {};
+
+    const float height = juce::jmax (150.0f, juce::jmin (column.getWidth(), column.getHeight() - 104.0f));
+    column.removeFromTop (height + 8.0f);
+    return column;
 }
 
 void SpectrumAnalyzerEditor::resized()
 {
     settingsButton.setBounds (getWidth() - 116, 4, 106, 26);
 
-    analyzerPill.setBounds (136, 6, 74, 22);
-    scopePill.setBounds (214, 6, 56, 22);
-    metersPill.setBounds (274, 6, 62, 22);
+    spectrogramPill.setBounds (196, 6, 90, 22);
+    scopePill.setBounds (290, 6, 56, 22);
+    phasePill.setBounds (350, 6, 54, 22);
 
-    legendA = juce::Rectangle<int> (getWidth() - 116 - 190, 5, 84, 24);
-    legendB = juce::Rectangle<int> (getWidth() - 116 - 100, 5, 92, 24);
-
-    const int pageHeights[] = { 410, 328, 282, 152 };
+    const int pageHeights[] = { 378, 288, 282, 240 };
     panelBounds = juce::Rectangle<int> (getWidth() - 290, 38, 280, pageHeights[juce::jlimit (0, 3, panelPage)]);
 
     auto inner = panelBounds.reduced (14, 12);
@@ -585,9 +603,9 @@ void SpectrumAnalyzerEditor::resized()
     inner.removeFromTop (8);
     const int tabWidth = tabs.getWidth() / 4;
     tabLook.setBounds (tabs.removeFromLeft (tabWidth));
-    tabAnalyzer.setBounds (tabs.removeFromLeft (tabWidth));
+    tabSpectro.setBounds (tabs.removeFromLeft (tabWidth));
     tabScope.setBounds (tabs.removeFromLeft (tabWidth));
-    tabMeter.setBounds (tabs);
+    tabPhase.setBounds (tabs);
 
     int labelIndex = 0;
     auto nextLabel = [&] (juce::Rectangle<int>& column)
@@ -599,55 +617,37 @@ void SpectrumAnalyzerEditor::resized()
     {
         auto col = inner;
 
-        nextLabel (col);                                // Color mode
-        modeBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
-
-        nextLabel (col);                                // Color (Mix)
-        swatches.setBounds (col.removeFromTop (24));
-        col.removeFromTop (2);
-        hueSlider.setBounds (col.removeFromTop (18));
-        col.removeFromTop (8);
-
-        nextLabel (col);                                // Stereo colors
-        swatchesStereoA.setBounds (col.removeFromTop (24));
+        nextLabel (col);                                // Color map
+        colourMapBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (4);
-        swatchesB.setBounds (col.removeFromTop (24));
+        colourMapPreviewRect = col.removeFromTop (8);
         col.removeFromTop (8);
 
-        animateToggle.setBounds (col.removeFromTop (24));
+        nextLabel (col);                                // Custom color
+        swatchesCustom.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
-        nextLabel (col);                                // Fill
-        fillBox.setBounds (col.removeFromTop (24));
+        nextLabel (col);                                // Background
+        backgroundBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
         nextLabel (col);                                // Line thickness
         thicknessSlider.setBounds (col.removeFromTop (18));
         col.removeFromTop (8);
 
-        nextLabel (col);                                // Background
-        backgroundBox.setBounds (col.removeFromTop (24));
+        nextLabel (col);                                // Signature style
+        signatureStyleBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Signature color
+        signatureColourBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (4);
+        swatchesSignature.setBounds (col.removeFromTop (24));
     }
 
-    // page 1: analyzer
+    // page 1: spectrogram
     {
         auto col = inner;
-
-        peakToggle.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
-
-        nextLabel (col);                                // Tilt
-        tiltBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
-
-        nextLabel (col);                                // Speed
-        speedBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
-
-        nextLabel (col);                                // Range
-        rangeBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
 
         nextLabel (col);                                // Channels
         channelsBox.setBounds (col.removeFromTop (24));
@@ -655,6 +655,18 @@ void SpectrumAnalyzerEditor::resized()
 
         nextLabel (col);                                // FFT size
         fftBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Scroll speed
+        speedBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Range
+        rangeBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Tilt
+        tiltBox.setBounds (col.removeFromTop (24));
     }
 
     // page 2: scope
@@ -678,16 +690,24 @@ void SpectrumAnalyzerEditor::resized()
         scopeHintRect = col.removeFromTop (48);
     }
 
-    // page 3: meter
+    // page 3: goniometer and correlation
     {
         auto col = inner;
 
-        nextLabel (col);                                // Meter style
-        meterModeBox.setBounds (col.removeFromTop (24));
+        nextLabel (col);                                // Goniometer style
+        gonioStyleBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
-        nextLabel (col);                                // Meter color
-        swatchesMeter.setBounds (col.removeFromTop (24));
+        nextLabel (col);                                // Goniometer gain
+        gonioGainBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Goniometer color
+        swatchesGonio.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        nextLabel (col);                                // Correlation speed
+        corrSpeedBox.setBounds (col.removeFromTop (24));
     }
 }
 
@@ -695,8 +715,6 @@ void SpectrumAnalyzerEditor::resized()
 
 void SpectrumAnalyzerEditor::mouseMove (const juce::MouseEvent& e)
 {
-    const auto& s = audioProcessor.settings;
-
     const bool overPanel = settingsButton.getToggleState() && panelBounds.contains (e.getPosition());
     const bool wasActive = hoverActive;
 
@@ -706,15 +724,7 @@ void SpectrumAnalyzerEditor::mouseMove (const juce::MouseEvent& e)
     if (hoverActive && ! wasActive)
         lastReadoutX = -1.0f;
 
-    const bool overLegend = s.showAnalyzer.load() && s.stereoMode.load() != 0
-                            && (legendA.contains (e.getPosition()) || legendB.contains (e.getPosition()));
-
-    const bool overReset = s.showLoudness.load()
-                           && (getResetRect().contains (e.getPosition()) || getClipRect().contains (e.getPosition()));
-
-    setMouseCursor ((overLegend || overReset) ? juce::MouseCursor::PointingHandCursor
-                                              : (hoverActive ? juce::MouseCursor::CrosshairCursor
-                                                             : juce::MouseCursor::NormalCursor));
+    setMouseCursor (hoverActive ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
 }
 
 void SpectrumAnalyzerEditor::mouseDrag (const juce::MouseEvent& e)
@@ -729,39 +739,10 @@ void SpectrumAnalyzerEditor::mouseExit (const juce::MouseEvent&)
     setMouseCursor (juce::MouseCursor::NormalCursor);
 }
 
-void SpectrumAnalyzerEditor::mouseDown (const juce::MouseEvent& e)
-{
-    const auto& s = audioProcessor.settings;
-
-    // loudness meters: "Reset" restarts the integrated loudness and the peak
-    if (s.showLoudness.load() && getResetRect().contains (e.getPosition()))
-    {
-        audioProcessor.resetLoudnessRequested = true;
-        return;
-    }
-
-    // loudness meters: clicking the CLIP lamp clears only the clip counter
-    if (s.showLoudness.load() && getClipRect().contains (e.getPosition()))
-    {
-        audioProcessor.resetClipRequested = true;
-        return;
-    }
-
-    // legend: hide / show a curve
-    if (! s.showAnalyzer.load() || s.stereoMode.load() == 0)
-        return;
-
-    if (legendA.contains (e.getPosition()))
-        showA = ! showA;
-    else if (legendB.contains (e.getPosition()))
-        showB = ! showB;
-}
-
 // ---------------------------------------------------------------- analysis
 
-// FFT of one channel -> dB, smoothed, plus peak hold
-void SpectrumAnalyzerEditor::updateSpectrum (const float* samples, Spectrum& smoothedOut, Spectrum& peaksOut,
-                                             float attack, float release, bool peaksOn)
+// FFT -> dB per bin
+void SpectrumAnalyzerEditor::computeLevels (const float* samples)
 {
     std::copy (samples, samples + fftSize, fftData.begin());
     std::fill (fftData.begin() + fftSize, fftData.begin() + 2 * fftSize, 0.0f);
@@ -772,14 +753,94 @@ void SpectrumAnalyzerEditor::updateSpectrum (const float* samples, Spectrum& smo
     const float scale = 4.0f / (float) fftSize;
 
     for (int i = 0; i < numBins; ++i)
-    {
-        const float db = juce::Decibels::gainToDecibels (fftData[(size_t) i] * scale, floorDb);
-        float& s = smoothedOut[(size_t) i];
-        s += (db - s) * (db > s ? attack : release);
+        levels[(size_t) i] = juce::Decibels::gainToDecibels (fftData[(size_t) i] * scale, floorDb);
+}
 
-        float& pk = peaksOut[(size_t) i];
-        pk = peaksOn ? std::max (s, pk - peakFallDb) : s;
+// Level (in dB) for a frequency range, including the tilt setting
+float SpectrumAnalyzerEditor::levelAt (const Spectrum& data, float f0, float f1, float binHz) const
+{
+    const float b0 = f0 / binHz;
+    const float b1 = f1 / binHz;
+    float m;
+
+    if (b1 - b0 < 1.0f)
+    {
+        // low frequencies: several rows per bin -> interpolate
+        const float b = juce::jlimit (0.0f, (float) (numBins - 2), 0.5f * (b0 + b1));
+        const int i = (int) b;
+        const float frac = b - (float) i;
+        m = data[(size_t) i] * (1.0f - frac) + data[(size_t) i + 1] * frac;
     }
+    else
+    {
+        // high frequencies: several bins per row -> keep the largest
+        const int lo = juce::jlimit (0, numBins - 1, (int) std::ceil (b0));
+        const int hi = juce::jlimit (0, numBins - 1, (int) std::floor (b1));
+
+        m = floorDb;
+        for (int i = lo; i <= hi; ++i)
+            m = std::max (m, data[(size_t) i]);
+    }
+
+    const float tilt = tiltTable[juce::jlimit (0, 2, audioProcessor.settings.tilt.load())];
+    return m + tilt * std::log2 (std::sqrt (f0 * f1) / 1000.0f);
+}
+
+// The colour for each level comes from a table of 256 colours
+void SpectrumAnalyzerEditor::rebuildColourLut()
+{
+    const auto& s = audioProcessor.settings;
+
+    lutMap = s.colourMap.load();
+    lutCustom = s.customColour.load();
+
+    for (size_t i = 0; i < colourLut.size(); ++i)
+        colourLut[i] = colourMapSample (lutMap, juce::Colour (lutCustom), (float) i / 255.0f);
+}
+
+// Colours the whole picture again from the stored dB values (when the colour map or the range changes)
+void SpectrumAnalyzerEditor::repaintSpectrogramFromLevels()
+{
+    const int rangeIndex = juce::jlimit (0, 2, audioProcessor.settings.range.load());
+    const float displayMinDb = rangeTable[rangeIndex];
+    lutRange = rangeIndex;
+
+    juce::Image::BitmapData data (spectrogramImage, juce::Image::BitmapData::writeOnly);
+
+    for (int c = 0; c < spectrogramCols; ++c)
+    {
+        for (int r = 0; r < spectrogramRows; ++r)
+        {
+            const float db = spectrogramLevels[(size_t) c * (size_t) spectrogramRows + (size_t) r];
+            const float t = juce::jlimit (0.0f, 1.0f, (db - displayMinDb) / (maxDb - displayMinDb));
+            data.setPixelColour (c, r, colourLut[(size_t) (t * 255.0f + 0.5f)]);
+        }
+    }
+}
+
+// Adds one column (the latest analysis) to the picture. Row 0 is the highest frequency.
+void SpectrumAnalyzerEditor::addSpectrogramColumn()
+{
+    const float displayMinDb = rangeTable[juce::jlimit (0, 2, audioProcessor.settings.range.load())];
+    const float binHz = (float) (audioProcessor.getCurrentSampleRate() / (double) fftSize);
+    const float ratio = maxFreq / minFreq;
+
+    juce::Image::BitmapData data (spectrogramImage, spectrogramWriteCol, 0, 1, spectrogramRows,
+                                  juce::Image::BitmapData::writeOnly);
+
+    for (int r = 0; r < spectrogramRows; ++r)
+    {
+        const float fTop    = minFreq * std::pow (ratio, (float) (spectrogramRows - r) / (float) spectrogramRows);
+        const float fBottom = minFreq * std::pow (ratio, (float) (spectrogramRows - r - 1) / (float) spectrogramRows);
+
+        const float db = levelAt (levels, fBottom, fTop, binHz);
+        spectrogramLevels[(size_t) spectrogramWriteCol * (size_t) spectrogramRows + (size_t) r] = db;
+
+        const float t = juce::jlimit (0.0f, 1.0f, (db - displayMinDb) / (maxDb - displayMinDb));
+        data.setPixelColour (0, r, colourLut[(size_t) (t * 255.0f + 0.5f)]);
+    }
+
+    spectrogramWriteCol = (spectrogramWriteCol + 1) % spectrogramCols;
 }
 
 // Scope: the input (bass) and the sidechain (kick), low-passed. With a note length (1/4, 1/8 ...)
@@ -884,409 +945,342 @@ void SpectrumAnalyzerEditor::updateScope()
     scopeLabel = option.label;
 }
 
+// Goniometer: every sample is a dot. Vertical = what is the same in both channels (mono / mid),
+// horizontal = what is different (side). The picture fades slowly, like a phosphor screen.
+void SpectrumAnalyzerEditor::updateGoniometer()
+{
+    const auto& s = audioProcessor.settings;
+
+    if (gonioImage.isNull())
+    {
+        gonioImage = juce::Image (juce::Image::ARGB, gonioSize, gonioSize, false);
+        juce::Graphics ig (gonioImage);
+        ig.fillAll (gonioBackground);
+    }
+
+    const int n = 1536;
+    audioProcessor.copyLatestSamples (bufL.data(), 0, n);
+    audioProcessor.copyLatestSamples (bufR.data(), 1, n);
+
+    juce::Graphics ig (gonioImage);
+
+    ig.setColour (gonioBackground.withAlpha (0.22f));      // fade the previous frame
+    ig.fillAll();
+
+    const float gain = std::pow (10.0f, gonioGainDb[juce::jlimit (0, 3, s.gonioGain.load())] / 20.0f);
+    const float centre = (float) gonioSize * 0.5f;
+    const float radius = centre - 6.0f;
+    const bool lines = (s.gonioStyle.load() == 1);
+
+    ig.setColour (juce::Colour (s.gonioColour.load()).withAlpha (lines ? 0.55f : 0.75f));
+
+    float lastX = 0.0f, lastY = 0.0f;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const float l = bufL[(size_t) i];
+        const float r = bufR[(size_t) i];
+
+        const float x = (r - l) * 0.70710678f * gain;
+        const float y = (l + r) * 0.70710678f * gain;
+
+        const float px = centre + juce::jlimit (-1.2f, 1.2f, x) * radius;
+        const float py = centre - juce::jlimit (-1.2f, 1.2f, y) * radius;
+
+        if (lines)
+        {
+            if (i > 0)
+                ig.drawLine (lastX, lastY, px, py, 1.0f);
+
+            lastX = px;
+            lastY = py;
+        }
+        else
+        {
+            ig.fillRect (px - 0.8f, py - 0.8f, 1.6f, 1.6f);
+        }
+    }
+}
+
 void SpectrumAnalyzerEditor::timerCallback()
 {
     const auto& settings = audioProcessor.settings;
 
-    const int mode = juce::jlimit (0, 2, settings.stereoMode.load());
-
-    if (settings.showAnalyzer.load())
+    // ---- spectrogram
+    if (settings.showSpectrogram.load())
     {
+        // colour map or range changed? colour the whole picture again
+        const int rangeIndex = juce::jlimit (0, 2, settings.range.load());
+        if (settings.colourMap.load() != lutMap || settings.customColour.load() != lutCustom || rangeIndex != lutRange)
+        {
+            rebuildColourLut();
+            repaintSpectrogramFromLevels();
+        }
+
         // FFT size changed in the settings?
         const int wantedSize = 2048 << juce::jlimit (0, 3, settings.fftSizeIndex.load());
         if (wantedSize != fftSize)
             rebuildFft (wantedSize);
 
-        // channel mode changed? start curve B from scratch
-        if (mode != lastStereoMode)
-        {
-            smoothedB.fill (floorDb);
-            peaksB.fill (floorDb);
-            lastStereoMode = mode;
-        }
+        const int channelMode = juce::jlimit (0, 3, settings.channelMode.load());
+        const int speedIndex = juce::jlimit (0, 2, settings.speed.load());
 
-        // 1. latest samples of left and right
-        audioProcessor.copyLatestSamples (bufL.data(), 0, fftSize);
-        audioProcessor.copyLatestSamples (bufR.data(), 1, fftSize);
+        // how many columns this frame (0.5 = one every two frames, 2 = two per frame)
+        columnAccumulator += columnsPerFrame[speedIndex];
+        const int count = (int) columnAccumulator;
+        columnAccumulator -= (float) count;
 
-        // mix and mid/side: A = (L+R)/2 (mid), B = (L-R)/2 (side)
-        if (mode != 1)
+        const int hop = (int) std::lround (audioProcessor.getCurrentSampleRate() / 30.0);
+
+        for (int k = 0; k < count; ++k)
         {
+            // when two columns are added, the older one looks a little further back in time
+            const int offset = juce::jmin (maxFftSize - fftSize, (count - 1 - k) * hop / count);
+
+            audioProcessor.copyLatestSamples (bufL.data(), 0, fftSize, offset);
+            audioProcessor.copyLatestSamples (bufR.data(), 1, fftSize, offset);
+
+            // signal to analyse: mix, left, right or side (the result goes into bufL)
             for (int i = 0; i < fftSize; ++i)
             {
                 const float l = bufL[(size_t) i];
                 const float r = bufR[(size_t) i];
-                bufL[(size_t) i] = 0.5f * (l + r);
-                bufR[(size_t) i] = 0.5f * (l - r);
+
+                if (channelMode == 0)      bufL[(size_t) i] = 0.5f * (l + r);
+                else if (channelMode == 2) bufL[(size_t) i] = r;
+                else if (channelMode == 3) bufL[(size_t) i] = 0.5f * (l - r);
             }
+
+            computeLevels (bufL.data());
+            addSpectrogramColumn();
         }
 
-        // 2. FFT -> dB -> smoothing (speed setting) and peaks
-        const int speedIndex = juce::jlimit (0, 2, settings.speed.load());
-        const float attack  = attackTable[speedIndex];
-        const float release = releaseTable[speedIndex];
-        const bool peaksOn = settings.peakHold.load();
+        // hover readout: frequency, note, level and how long ago (a few updates per second)
+        if (hoverActive)
+        {
+            const auto plot = getPlotBounds();
 
-        updateSpectrum (bufL.data(), smoothedA, peaksA, attack, release, peaksOn);
-        if (mode != 0)
-            updateSpectrum (bufR.data(), smoothedB, peaksB, attack, release, peaksOn);
+            if (! plot.isEmpty())
+            {
+                const bool moved = std::abs (hoverPos.x - lastReadoutX) > 0.5f;
+                lastReadoutX = hoverPos.x;
+
+                if (moved || ++readoutTick >= 6)
+                {
+                    readoutTick = 0;
+
+                    const float u = juce::jlimit (0.0f, 0.9999f, (hoverPos.x - plot.getX()) / plot.getWidth());
+                    const float v = juce::jlimit (0.0f, 0.9999f, (hoverPos.y - plot.getY()) / plot.getHeight());
+                    const int displayCol = (int) (u * (float) spectrogramCols);
+                    const int col = (spectrogramWriteCol + displayCol) % spectrogramCols;
+                    const int row = (int) (v * (float) spectrogramRows);
+
+                    const float db = spectrogramLevels[(size_t) col * (size_t) spectrogramRows + (size_t) row];
+                    const float freq = minFreq * std::pow (maxFreq / minFreq, 1.0f - v);
+                    const float secondsAgo = (float) (spectrogramCols - 1 - displayCol) / (30.0f * columnsPerFrame[speedIndex]);
+
+                    readoutLine1 = frequencyText (freq) + "   " + noteName (freq);
+                    readoutLine2 = juce::String (db, 1) + " dB   "
+                                 + (secondsAgo < 0.05f ? juce::String ("now") : "-" + juce::String (secondsAgo, 1) + " s");
+                }
+            }
+        }
     }
 
-    // 3. scope
+    // ---- scope
     if (settings.showScope.load())
         updateScope();
 
-    // 4. animated rainbow: the colours slide slowly
-    if (settings.animate.load() && settings.colourMode.load() == 1)
-        hueOffset = std::fmod (hueOffset + 0.0025f, 1.0f);
-
-    // 5. hover readout: levels are smoothed and the text only changes ~5 times per second
-    if (hoverActive && settings.showAnalyzer.load())
+    // ---- goniometer and correlation
+    if (settings.showPhase.load())
     {
-        const auto plot = getPlotBounds();
-        const int width = (int) plot.getWidth();
+        updateGoniometer();
 
-        if (width >= 2)
+        const float target = audioProcessor.correlation.load();
+        corrShown += (target - corrShown) * 0.35f;
+
+        if (corrShown < corrMinHold)
         {
-            const float x = juce::jlimit (plot.getX(), plot.getRight(), hoverPos.x);
-            const float t0 = (x - plot.getX()) / plot.getWidth();
-            const float t1 = t0 + 1.0f / (float) width;
-            const float ratio = maxFreq / minFreq;
-            const float f0 = minFreq * std::pow (ratio, t0);
-            const float f1 = minFreq * std::pow (ratio, t1);
-            const float binHz = (float) (audioProcessor.getCurrentSampleRate() / (double) fftSize);
-            const float levelA = levelAt (smoothedA, f0, f1, binHz);
-            const float levelB = (mode != 0) ? levelAt (smoothedB, f0, f1, binHz) : floorDb;
-
-            const bool moved = std::abs (x - lastReadoutX) > 0.5f;
-            lastReadoutX = x;
-
-            if (moved)                                           // mouse moved: respond at once
-            {
-                readoutLevelA = levelA;
-                readoutLevelB = levelB;
-            }
-            else                                                 // mouse still: steady values
-            {
-                readoutLevelA += (levelA - readoutLevelA) * 0.1f;
-                readoutLevelB += (levelB - readoutLevelB) * 0.1f;
-            }
-
-            if (moved || ++readoutTick >= 6)
-            {
-                readoutTick = 0;
-                readoutLine1 = frequencyText (f0) + "   " + noteName (f0);
-
-                if (mode == 0)
-                {
-                    readoutLine2 = juce::String (readoutLevelA, 1) + " dB";
-                }
-                else
-                {
-                    const juce::String nameA = (mode == 1) ? "L" : "M";
-                    const juce::String nameB = (mode == 1) ? "R" : "S";
-                    readoutLine2 = nameA + " " + juce::String (readoutLevelA, 1) + "   "
-                                 + nameB + " " + juce::String (readoutLevelB, 1) + " dB";
-                }
-            }
+            corrMinHold = corrShown;
+            corrMinFrames = 90;                                 // hold the lowest value for 3 s
         }
-    }
-
-    // 6. meters: live peak, peak-hold markers and the clipping flash
-    if (settings.showLoudness.load())
-    {
-        const float peakLinear = audioProcessor.peakSincePoll.exchange (0.0f);
-        const float peakDb = peakLinear > 1.0e-6f ? 20.0f * std::log10 (peakLinear) : -120.0f;
-        meterPeakLive = (peakDb >= meterPeakLive) ? peakDb : std::max (peakDb, meterPeakLive - 1.5f);
-
-        const float levels[4] = { audioProcessor.loudnessMomentary.load(), audioProcessor.loudnessShortTerm.load(),
-                                  audioProcessor.loudnessIntegrated.load(), meterPeakLive };
-
-        for (size_t i = 0; i < 4; ++i)
+        else if (corrMinFrames > 0)
         {
-            if (levels[i] >= meterHold[i])
-            {
-                meterHold[i] = levels[i];
-                meterHoldFrames[i] = 45;                                    // hold for 1.5 s
-            }
-            else if (meterHoldFrames[i] > 0)
-            {
-                --meterHoldFrames[i];
-            }
-            else
-            {
-                meterHold[i] = std::max (levels[i], meterHold[i] - 0.5f);   // then fall slowly
-            }
+            --corrMinFrames;
         }
-
-        const uint32_t clips = audioProcessor.clipCount.load();
-        if (clips > lastClipCount)
-            clipFlashFrames = 24;                                           // flash for about 0.8 s
-        lastClipCount = clips;
-
-        if (clipFlashFrames > 0)
-            --clipFlashFrames;
+        else
+        {
+            corrMinHold = std::min (corrShown, corrMinHold + 0.01f);
+        }
     }
 
     repaint();
 }
 
-// Level (in dB) for a frequency range, including the tilt setting
-float SpectrumAnalyzerEditor::levelAt (const Spectrum& data, float f0, float f1, float binHz) const
+// Colour of the signature taken from the colour map
+juce::ColourGradient SpectrumAnalyzerEditor::makeColourMapGradient (juce::Rectangle<float> area, float alpha) const
 {
-    const float b0 = f0 / binHz;
-    const float b1 = f1 / binHz;
-    float m;
-
-    if (b1 - b0 < 1.0f)
+    // the dark end of most maps is left out so the text stays readable
+    auto colourAt = [this, alpha] (float k)
     {
-        // low frequencies: several pixels per bin -> interpolate
-        const float b = juce::jlimit (0.0f, (float) (numBins - 2), 0.5f * (b0 + b1));
-        const int i = (int) b;
-        const float frac = b - (float) i;
-        m = data[(size_t) i] * (1.0f - frac) + data[(size_t) i + 1] * frac;
-    }
-    else
-    {
-        // high frequencies: several bins per pixel -> keep the largest
-        const int lo = juce::jlimit (0, numBins - 1, (int) std::ceil (b0));
-        const int hi = juce::jlimit (0, numBins - 1, (int) std::floor (b1));
-
-        m = floorDb;
-        for (int i = lo; i <= hi; ++i)
-            m = std::max (m, data[(size_t) i]);
-    }
-
-    const float tilt = tiltTable[juce::jlimit (0, 2, audioProcessor.settings.tilt.load())];
-    return m + tilt * std::log2 (std::sqrt (f0 * f1) / 1000.0f);
-}
-
-// Colour of the Mix curve along the horizontal axis (single colour or rainbow)
-juce::ColourGradient SpectrumAnalyzerEditor::makeHorizontalGradient (juce::Rectangle<float> area, float alpha) const
-{
-    const auto& s = audioProcessor.settings;
-
-    if (s.colourMode.load() == 0)
-    {
-        const auto c = juce::Colour (s.singleColour.load()).withAlpha (alpha);
-        return juce::ColourGradient (c, area.getX(), 0.0f, c, area.getRight(), 0.0f, false);
-    }
-
-    const int stops = 12;
-    const float offset = hueOffset;
-    auto colourAt = [offset, alpha] (float t)
-    {
-        return juce::Colour::fromHSV (std::fmod (offset + 0.8f * t, 1.0f), 0.7f, 1.0f, alpha);
+        const float t = 0.35f + 0.65f * k;
+        return colourLut[(size_t) (t * 255.0f + 0.5f)].withAlpha (alpha);
     };
 
-    juce::ColourGradient grad (colourAt (0.0f), area.getX(), 0.0f,
-                               colourAt (1.0f), area.getRight(), 0.0f, false);
-    for (int i = 1; i < stops; ++i)
-        grad.addColour ((double) i / (double) stops, colourAt ((float) i / (float) stops));
+    juce::ColourGradient grad (colourAt (0.0f), area.getX(), 0.0f, colourAt (1.0f), area.getRight(), 0.0f, false);
+
+    for (int i = 1; i < 8; ++i)
+        grad.addColour ((double) i / 8.0, colourAt ((float) i / 8.0f));
 
     return grad;
 }
 
 // ---------------------------------------------------------------- drawing
 
-void SpectrumAnalyzerEditor::drawAnalyzer (juce::Graphics& g)
+// "Made by Mugen": infinity logo + wide-spaced capitals ("mugen" means infinity in Japanese)
+void SpectrumAnalyzerEditor::drawSignature (juce::Graphics& g)
 {
     const auto& s = audioProcessor.settings;
-    const auto bg = backgrounds[juce::jlimit (0, 3, s.background.load())];
+    const int style = juce::jlimit (0, 2, s.signatureStyle.load());
+    const int colourMode = juce::jlimit (0, 2, s.signatureColourMode.load());
 
-    const auto plot = getPlotBounds();
-    const int mode = juce::jlimit (0, 2, s.stereoMode.load());
-    const bool stereo = (mode != 0);
+    float x = 14.0f;
+    const float cy = 16.0f;                                   // middle of the 32 px header
 
-    // in the two-curve modes both curves use their own pair of colours
-    const auto colourA = juce::Colour (s.colourStereoA.load());
-    const auto colourB = juce::Colour (s.colourB.load());
+    const float totalWidth = (style == 0) ? 160.0f : (style == 1 ? 110.0f : 124.0f);
+    const juce::Rectangle<float> bounds (x, 0.0f, totalWidth, 32.0f);
 
-    const float displayMinDb = rangeTable[juce::jlimit (0, 2, s.range.load())];
-
-    const auto xForFreq = [&] (float f)
+    auto applyColour = [&] (float alpha)
     {
-        return plot.getX() + plot.getWidth() * std::log (f / minFreq) / std::log (maxFreq / minFreq);
-    };
-    const auto yForDb = [&] (float db)
-    {
-        return plot.getBottom() - plot.getHeight() * (db - displayMinDb) / (maxDb - displayMinDb);
-    };
-
-    const int width = (int) plot.getWidth();
-    const float binHz = (float) (audioProcessor.getCurrentSampleRate() / (double) fftSize);
-    const float ratio = maxFreq / minFreq;
-
-    auto buildCurve = [&] (const Spectrum& data)
-    {
-        juce::Path p;
-        for (int px = 0; px <= width; ++px)
-        {
-            const float f0 = minFreq * std::pow (ratio, (float) px / (float) width);
-            const float f1 = minFreq * std::pow (ratio, (float) (px + 1) / (float) width);
-            const float x = plot.getX() + (float) px;
-            const float y = yForDb (levelAt (data, f0, f1, binHz));
-
-            if (px == 0) p.startNewSubPath (x, y);
-            else         p.lineTo (x, y);
-        }
-        return p;
-    };
-
-    auto closeUnder = [&] (const juce::Path& curve)
-    {
-        juce::Path p (curve);
-        p.lineTo (plot.getRight(), plot.getBottom());
-        p.lineTo (plot.getX(), plot.getBottom());
-        p.closeSubPath();
-        return p;
-    };
-
-    // spectrum curves
-    juce::Path curveA, curveB;
-
-    if (width >= 2)
-    {
-        curveA = buildCurve (smoothedA);
-        if (stereo)
-            curveB = buildCurve (smoothedB);
-
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (plot.toNearestInt());
-
-        const int fillStyle = s.fillStyle.load();
-
-        if (stereo)
-        {
-            // two curves: soft vertical fades, so the overlap stays readable
-            if (fillStyle != 2)
-            {
-                auto fadeFill = [&] (const juce::Path& curve, juce::Colour c, float topAlpha)
-                {
-                    g.setGradientFill (juce::ColourGradient (c.withAlpha (topAlpha), 0.0f, plot.getY(),
-                                                             c.withAlpha (0.0f), 0.0f, plot.getBottom(), false));
-                    g.fillPath (closeUnder (curve));
-                };
-
-                if (showB) fadeFill (curveB, colourB, 0.45f);
-                if (showA) fadeFill (curveA, colourA, 0.55f);
-            }
-        }
+        if (colourMode == 0)
+            g.setGradientFill (makeColourMapGradient (bounds, alpha));
+        else if (colourMode == 1)
+            g.setColour (juce::Colours::white.withAlpha (alpha));
         else
-        {
-            const auto filledA = closeUnder (curveA);
+            g.setColour (juce::Colour (s.signatureColour.load()).withAlpha (alpha));
+    };
 
-            if (fillStyle == 0)          // gradient: strong colour on top, fades into the background
-            {
-                g.setGradientFill (makeHorizontalGradient (plot, 0.75f));
-                g.fillPath (filledA);
-
-                juce::Graphics::ScopedSaveState inner (g);
-                g.reduceClipRegion (filledA, juce::AffineTransform());
-                g.setGradientFill (juce::ColourGradient (bg.withAlpha (0.0f), 0.0f, plot.getY(),
-                                                         bg.withAlpha (0.96f), 0.0f, plot.getBottom(), false));
-                g.fillRect (plot);
-            }
-            else if (fillStyle == 1)     // solid
-            {
-                g.setGradientFill (makeHorizontalGradient (plot, 0.35f));
-                g.fillPath (filledA);
-            }
-        }
+    if (style == 2)
+    {
+        applyColour (0.95f);
+        g.setFont (14.0f);
+        g.drawText ("Made by Mugen", juce::Rectangle<int> ((int) x, 0, 124, 32), juce::Justification::centredLeft);
+        return;
     }
 
-    // frequency grid
+    if (style == 0)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        g.setFont (8.5f);
+        g.drawText ("MADE BY", juce::Rectangle<int> ((int) x, 10, 46, 12), juce::Justification::centredLeft);
+        x += 50.0f;
+    }
+
+    // logo: infinity sign with a soft glow
+    {
+        juce::Path logo = makeInfinityPath (26.0f, 13.0f);
+        logo.applyTransform (juce::AffineTransform::translation (x + 13.0f, cy));
+
+        applyColour (0.22f);
+        g.strokePath (logo, juce::PathStrokeType (4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        applyColour (1.0f);
+        g.strokePath (logo, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        x += 34.0f;
+    }
+
+    // wordmark: wide-spaced capitals, each letter in its own cell (drawn twice, slightly apart, to look bolder)
+    g.setFont (15.0f);
+    applyColour (0.95f);
+
+    const char* letters[] = { "M", "U", "G", "E", "N" };
+    for (int i = 0; i < 5; ++i)
+    {
+        const float lx = x + (float) i * 15.0f;
+        g.drawText (letters[i], juce::Rectangle<float> (lx, 0.0f, 15.0f, 32.0f), juce::Justification::centred);
+        g.drawText (letters[i], juce::Rectangle<float> (lx + 0.5f, 0.0f, 15.0f, 32.0f), juce::Justification::centred);
+    }
+}
+
+void SpectrumAnalyzerEditor::drawSpectrogram (juce::Graphics& g)
+{
+    const auto plot = getPlotBounds();
+
+    if (plot.isEmpty())
+        return;
+
+    const auto& s = audioProcessor.settings;
+    const auto dest = plot.toNearestInt();
+
+    // the picture is a circular buffer: the oldest column sits at the write position
+    g.setImageResampling (juce::Graphics::highResamplingQuality);
+
+    const int partA = spectrogramCols - spectrogramWriteCol;
+    const int destA = (int) std::lround ((double) dest.getWidth() * (double) partA / (double) spectrogramCols);
+
+    g.drawImage (spectrogramImage, dest.getX(), dest.getY(), destA, dest.getHeight(),
+                 spectrogramWriteCol, 0, partA, spectrogramRows);
+
+    if (spectrogramWriteCol > 0)
+        g.drawImage (spectrogramImage, dest.getX() + destA, dest.getY(), dest.getWidth() - destA, dest.getHeight(),
+                     0, 0, spectrogramWriteCol, spectrogramRows);
+
+    g.setColour (juce::Colours::white.withAlpha (0.12f));
+    g.drawRect (plot, 1.0f);
+
+    // frequency grid and labels
     const float freqs[]      = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
     const char* freqLabels[] = { "20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k" };
+
     g.setFont (11.0f);
     for (int i = 0; i < 10; ++i)
     {
-        const float x = xForFreq (freqs[i]);
-        g.setColour (juce::Colours::white.withAlpha (0.08f));
-        g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawText (freqLabels[i], juce::Rectangle<int> ((int) x - 20, (int) plot.getBottom() + 3, 40, 14),
-                    juce::Justification::centred);
-    }
+        const float y = plot.getBottom() - plot.getHeight() * std::log (freqs[i] / minFreq) / std::log (maxFreq / minFreq);
 
-    // dB grid
-    for (int db = 0; db > (int) displayMinDb + 9; db -= 20)
-    {
-        const float y = yForDb ((float) db);
-        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
         g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawText (juce::String (db), juce::Rectangle<int> ((int) plot.getX() - 34, (int) y - 7, 30, 14),
+        g.setColour (juce::Colours::white.withAlpha (0.6f));
+        g.drawText (freqLabels[i], juce::Rectangle<int> ((int) plot.getX() - 36, (int) y - 7, 32, 14),
                     juce::Justification::centredRight);
     }
 
-    // curve lines (both solid; in the two-curve modes each has its own colour)
-    if (width >= 2)
+    // time labels
+    const float columnsPerSecond = 30.0f * columnsPerFrame[juce::jlimit (0, 2, s.speed.load())];
+    const float span = (float) spectrogramCols / columnsPerSecond;
+
+    g.setColour (juce::Colours::white.withAlpha (0.5f));
+    g.drawText ("-" + juce::String ((int) std::lround (span)) + " s",
+                juce::Rectangle<int> ((int) plot.getX(), (int) plot.getBottom() + 3, 60, 14), juce::Justification::centredLeft);
+    g.drawText ("now", juce::Rectangle<int> ((int) plot.getRight() - 60, (int) plot.getBottom() + 3, 60, 14),
+                juce::Justification::centredRight);
+
+    // colour scale on the right
+    const float displayMinDb = rangeTable[juce::jlimit (0, 2, s.range.load())];
+    const float barX = plot.getRight() + 8.0f;
+    const int barHeight = (int) plot.getHeight();
+
+    for (int y = 0; y < barHeight; ++y)
     {
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (plot.toNearestInt());
-
-        const juce::PathStrokeType stroke (s.lineThickness.load());
-
-        if (! stereo)
-        {
-            g.setGradientFill (makeHorizontalGradient (plot, 1.0f));
-            g.strokePath (curveA, stroke);
-        }
-        else
-        {
-            if (showB) { g.setColour (colourB); g.strokePath (curveB, stroke); }
-            if (showA) { g.setColour (colourA); g.strokePath (curveA, stroke); }
-        }
+        const float t = 1.0f - (float) y / (float) juce::jmax (1, barHeight - 1);
+        g.setColour (colourLut[(size_t) (t * 255.0f + 0.5f)]);
+        g.fillRect (barX, plot.getY() + (float) y, 8.0f, 1.0f);
     }
 
-    // peak hold lines (in the two-curve modes: in the colour of each curve)
-    if (width >= 2 && s.peakHold.load())
+    g.setFont (10.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.55f));
+    g.drawText ("0", juce::Rectangle<int> ((int) barX + 10, (int) plot.getY() - 2, 26, 12), juce::Justification::centredLeft);
+    g.drawText (juce::String ((int) displayMinDb), juce::Rectangle<int> ((int) barX + 10, (int) plot.getBottom() - 10, 30, 12),
+                juce::Justification::centredLeft);
+    g.drawText ("dB", juce::Rectangle<int> ((int) barX + 10, (int) plot.getCentreY() - 6, 26, 12), juce::Justification::centredLeft);
+
+    // hover readout: the box follows the mouse
+    if (hoverActive)
     {
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (plot.toNearestInt());
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.drawHorizontalLine ((int) hoverPos.y, plot.getX(), plot.getRight());
+        g.drawVerticalLine ((int) hoverPos.x, plot.getY(), plot.getBottom());
 
-        if (! stereo)
-        {
-            g.setColour (juce::Colours::white.withAlpha (0.55f));
-            g.strokePath (buildCurve (peaksA), juce::PathStrokeType (1.0f));
-        }
-        else
-        {
-            if (showB) { g.setColour (colourB.withAlpha (0.6f)); g.strokePath (buildCurve (peaksB), juce::PathStrokeType (1.0f)); }
-            if (showA) { g.setColour (colourA.withAlpha (0.6f)); g.strokePath (buildCurve (peaksA), juce::PathStrokeType (1.0f)); }
-        }
-    }
-
-    // hover readout: frequency, note and level(s)
-    if (hoverActive && width >= 2)
-    {
-        const float x = juce::jlimit (plot.getX(), plot.getRight(), hoverPos.x);
-        const float t0 = (x - plot.getX()) / plot.getWidth();
-        const float t1 = t0 + 1.0f / (float) width;
-        const float f0 = minFreq * std::pow (ratio, t0);
-        const float f1 = minFreq * std::pow (ratio, t1);
-        const float yA = juce::jlimit (plot.getY(), plot.getBottom(), yForDb (levelAt (smoothedA, f0, f1, binHz)));
-
-        // vertical line and dot(s) on the curve(s)
-        g.setColour (juce::Colours::white.withAlpha (0.3f));
-        g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
-
-        if (! stereo || showA)
-        {
-            g.setColour (stereo ? colourA : juce::Colours::white);
-            g.fillEllipse (x - 3.5f, yA - 3.5f, 7.0f, 7.0f);
-        }
-
-        if (stereo && showB)
-        {
-            const float yB = juce::jlimit (plot.getY(), plot.getBottom(), yForDb (levelAt (smoothedB, f0, f1, binHz)));
-            g.setColour (colourB);
-            g.fillEllipse (x - 3.5f, yB - 3.5f, 7.0f, 7.0f);
-        }
-
-        // box follows the mouse (not the curve), so it does not jump
-        juce::Rectangle<float> box (0.0f, 0.0f, stereo ? 210.0f : 134.0f, 40.0f);
+        juce::Rectangle<float> box (0.0f, 0.0f, 168.0f, 40.0f);
         float bx = hoverPos.x + 16.0f;
         if (bx + box.getWidth() > plot.getRight())
             bx = hoverPos.x - 16.0f - box.getWidth();
@@ -1443,185 +1437,136 @@ void SpectrumAnalyzerEditor::drawScope (juce::Graphics& g, juce::Rectangle<float
     }
 }
 
-void SpectrumAnalyzerEditor::drawMeters (juce::Graphics& g, juce::Rectangle<float> area)
+void SpectrumAnalyzerEditor::drawGoniometer (juce::Graphics& g, juce::Rectangle<float> area)
 {
-    const auto& s = audioProcessor.settings;
-    const juce::Colour red (0xffff2d2d);
+    drawCard (g, area);
 
-    const uint32_t clips = audioProcessor.clipCount.load();
-    const bool clipped = clips > 0;
-    const float flash = (float) clipFlashFrames / 24.0f;      // 1 right after a new clip, then fades out
-
-    // card: soft glass look, the border glows red when the signal clips
-    if (flash > 0.0f)
-    {
-        g.setColour (red.withAlpha (0.14f * flash));
-        g.fillRoundedRectangle (area.expanded (3.0f), 13.0f);
-    }
-
-    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.07f), 0.0f, area.getY(),
-                                             juce::Colours::white.withAlpha (0.02f), 0.0f, area.getBottom(), false));
-    g.fillRoundedRectangle (area, 10.0f);
-
-    g.setColour (flash > 0.0f ? red.withAlpha (0.35f + 0.65f * flash) : juce::Colours::white.withAlpha (0.10f));
-    g.drawRoundedRectangle (area, 10.0f, flash > 0.0f ? 1.6f : 1.0f);
-
-    auto inner = area.toNearestInt().reduced (12, 10);
-
-    // header: title, CLIP lamp and Reset
-    auto header = inner.removeFromTop (16);
     g.setFont (11.0f);
     g.setColour (juce::Colours::white.withAlpha (0.5f));
-    g.drawText ("LOUDNESS", header, juce::Justification::centredLeft);
+    g.drawText ("GONIOMETER", area.toNearestInt().reduced (12, 8).removeFromTop (14), juce::Justification::centredLeft);
 
-    const auto lamp = getClipRect().toFloat();
+    // square picture in the middle of the card
+    const float side = juce::jmax (40.0f, juce::jmin (area.getWidth(), area.getHeight()) - 36.0f);
+    const juce::Rectangle<float> square (area.getCentreX() - side * 0.5f, area.getCentreY() - side * 0.5f + 8.0f, side, side);
 
-    if (clipped)
+    if (! gonioImage.isNull())
     {
-        g.setColour (red.withAlpha (0.20f + 0.40f * flash));
-        g.fillRoundedRectangle (lamp.expanded (3.0f), 7.0f);
-        g.setColour (red.withAlpha (0.9f));
-        g.fillRoundedRectangle (lamp, 4.0f);
-        g.setColour (juce::Colours::white);
-        g.setFont (10.0f);
-        g.drawText ("CLIP " + (clips > 999 ? juce::String (">999") : juce::String ((int) clips)),
-                    lamp.toNearestInt(), juce::Justification::centred);
-    }
-    else
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.06f));
-        g.fillRoundedRectangle (lamp, 4.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
-        g.setFont (10.0f);
-        g.drawText ("CLIP", lamp.toNearestInt(), juce::Justification::centred);
+        g.setImageResampling (juce::Graphics::highResamplingQuality);
+        g.drawImage (gonioImage, square, juce::RectanglePlacement::stretchToFit);
     }
 
-    const auto resetRect = getResetRect();
-    g.setColour (juce::Colours::white.withAlpha (0.12f));
-    g.fillRoundedRectangle (resetRect.toFloat(), 4.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.8f));
-    g.setFont (10.0f);
-    g.drawText ("Reset", resetRect, juce::Justification::centred);
+    // grid: circles, mid (vertical) and side (horizontal) axes, left and right diagonals
+    const float scale = side / (float) gonioSize;
+    const float radius = ((float) gonioSize * 0.5f - 6.0f) * scale;
+    const auto centre = square.getCentre();
 
-    inner.removeFromTop (10);
+    g.setColour (juce::Colours::white.withAlpha (0.16f));
+    g.drawEllipse (centre.x - radius, centre.y - radius, radius * 2.0f, radius * 2.0f, 1.0f);
 
-    // what to show: bars move live; the numbers are the measured values (peak: highest since Reset)
-    const float samplePeak = audioProcessor.samplePeakDb.load();
-    const float barValues[4] = { audioProcessor.loudnessMomentary.load(), audioProcessor.loudnessShortTerm.load(),
-                                 audioProcessor.loudnessIntegrated.load(), meterPeakLive };
-    const float textValues[4] = { barValues[0], barValues[1], barValues[2], samplePeak };
-    const char* names[4] = { "MOM", "SHORT", "INT", "PEAK" };
-    const char* units[4] = { "LUFS", "LUFS", "LUFS", "dBFS" };
+    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.drawEllipse (centre.x - radius * 0.5f, centre.y - radius * 0.5f, radius, radius, 1.0f);
 
-    auto footer = inner.removeFromBottom (30);
-    auto valuesRow = inner.removeFromTop (18);
-    inner.removeFromTop (6);
-    inner.removeFromBottom (4);
+    g.setColour (juce::Colours::white.withAlpha (0.10f));
+    g.drawLine (centre.x, centre.y - radius, centre.x, centre.y + radius, 1.0f);
+    g.drawLine (centre.x - radius, centre.y, centre.x + radius, centre.y, 1.0f);
 
-    const auto scaleArea = inner.removeFromLeft (26);
-    const int columnWidth = inner.getWidth() / 4;
-    const float barTop = (float) inner.getY();
-    const float barHeight = (float) inner.getHeight();
-    const float barBottom = barTop + barHeight;
+    const float diagonal = radius * 0.70710678f;
+    g.drawLine (centre.x - diagonal, centre.y - diagonal, centre.x + diagonal, centre.y + diagonal, 1.0f);
+    g.drawLine (centre.x - diagonal, centre.y + diagonal, centre.x + diagonal, centre.y - diagonal, 1.0f);
 
-    // scale: a tick every 6 dB, a number every 12 dB
-    for (int mark = 0; mark >= -48; mark -= 6)
+    // labels: L and R on the diagonals, M (mid) at the top, S (side) on the sides
+    g.setFont (11.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.65f));
+
+    auto label = [&] (const char* text, float x, float y)
     {
-        const float y = barBottom - ((float) mark - meterMinDb) / (0.0f - meterMinDb) * barHeight;
-        const bool major = (mark % 12 == 0);
+        g.drawText (text, juce::Rectangle<float> (x - 10.0f, y - 7.0f, 20.0f, 14.0f), juce::Justification::centred);
+    };
 
-        g.setColour (juce::Colours::white.withAlpha (major ? 0.10f : 0.05f));
-        g.drawHorizontalLine ((int) y, (float) inner.getX(), (float) inner.getRight());
+    label ("L", centre.x - diagonal - 8.0f, centre.y - diagonal - 6.0f);
+    label ("R", centre.x + diagonal + 8.0f, centre.y - diagonal - 6.0f);
+    label ("M", centre.x, centre.y - radius - 9.0f);
+    label ("S", centre.x - radius - 9.0f, centre.y);
+    label ("S", centre.x + radius + 9.0f, centre.y);
+}
 
-        if (major)
-        {
-            g.setFont (10.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.5f));
-            g.drawText (juce::String (mark), juce::Rectangle<int> (scaleArea.getX(), (int) y - 6, scaleArea.getWidth() - 4, 12),
-                        juce::Justification::centredRight);
-        }
-    }
+void SpectrumAnalyzerEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> area)
+{
+    drawCard (g, area);
 
-    // segments: the bar is made of small blocks that light up one by one
-    const int segments = juce::jlimit (20, 48, (int) (barHeight / 6.0f));
-    const float segmentDb = (0.0f - meterMinDb) / (float) segments;
-    const float segmentHeight = barHeight / (float) segments;
-    const float gap = juce::jmax (1.0f, segmentHeight * 0.24f);
+    const float value = juce::jlimit (-1.0f, 1.0f, corrShown);
+    const juce::Colour valueColour = correlationColour (value);
 
-    for (int i = 0; i < 4; ++i)
+    auto inner = area.toNearestInt().reduced (14, 10);
+
+    // header: title and status
+    auto header = inner.removeFromTop (14);
+    g.setFont (11.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.5f));
+    g.drawText ("CORRELATION", header, juce::Justification::centredLeft);
+
+    const juce::String status = (value >= 0.5f) ? "Mono-safe" : (value >= 0.0f ? "Wide stereo" : "Out of phase");
+    g.setColour (valueColour);
+    g.drawText (status, header, juce::Justification::centredRight);
+
+    // big number
+    auto numberRow = inner.removeFromTop (30);
+    g.setFont (22.0f);
+    g.setColour (valueColour);
+    g.drawText ((value >= 0.0f ? "+" : "") + juce::String (value, 2), numberRow, juce::Justification::centred);
+
+    // bar: small blocks lit from the centre (0) towards the value
+    auto barArea = inner.removeFromTop (18).toFloat();
+    const int segments = 48;
+    const float segmentWidth = barArea.getWidth() / (float) segments;
+    const float gap = juce::jmax (1.0f, segmentWidth * 0.22f);
+
+    for (int i = 0; i < segments; ++i)
     {
-        const int columnX = inner.getX() + i * columnWidth;
-        const float centreX = (float) columnX + (float) columnWidth * 0.5f;
-        const juce::Rectangle<float> bar (centreX - 11.0f, barTop, 22.0f, barHeight);
-        const float value = barValues[i];
-        const bool peakColumn = (i == 3);
-        const bool columnClipping = peakColumn && clipped;
+        const float segmentValue = -1.0f + ((float) i + 0.5f) * 2.0f / (float) segments;
+        const bool lit = (value >= 0.0f) ? (segmentValue >= 0.0f && segmentValue <= value)
+                                         : (segmentValue <= 0.0f && segmentValue >= value);
 
-        // red glow around the peak bar right after a clip
-        if (peakColumn && flash > 0.0f)
+        const juce::Rectangle<float> block (barArea.getX() + (float) i * segmentWidth + gap * 0.5f, barArea.getY(),
+                                            segmentWidth - gap, barArea.getHeight());
+
+        if (lit)
         {
-            g.setColour (red.withAlpha (0.28f * flash));
-            g.fillRoundedRectangle (bar.expanded (6.0f, 4.0f), 7.0f);
-        }
-
-        for (int seg = 0; seg < segments; ++seg)
-        {
-            const float segCentreDb = meterMinDb + ((float) seg + 0.5f) * segmentDb;
-            const float y = barBottom - (float) (seg + 1) * segmentHeight;
-            const juce::Rectangle<float> block (bar.getX(), y + gap * 0.5f, bar.getWidth(), segmentHeight - gap);
-            const bool lit = (value > -70.0f) && (value >= segCentreDb);
-
-            if (! lit)
-            {
-                g.setColour (juce::Colours::white.withAlpha (0.07f));
-                g.fillRoundedRectangle (block, 1.5f);
-                continue;
-            }
-
-            // gradient: green -> red. Solid: the chosen colour, but the top segments are always red
-            juce::Colour colour = (s.meterMode.load() == 0) ? colourForDb (segCentreDb)
-                                                            : juce::Colour (s.meterColour.load());
-            if (segCentreDb >= -1.0f)
-                colour = red;
-
-            g.setColour (colour.withAlpha (0.20f));
-            g.fillRoundedRectangle (block.expanded (2.5f, 1.0f), 3.0f);     // glow
-            g.setColour (colour);
+            const auto c = correlationColour (segmentValue);
+            g.setColour (c.withAlpha (0.20f));
+            g.fillRoundedRectangle (block.expanded (1.5f, 2.0f), 2.0f);     // glow
+            g.setColour (c);
             g.fillRoundedRectangle (block, 1.5f);
         }
-
-        // peak-hold marker (not for the integrated value, which moves slowly)
-        if (i != 2 && meterHold[(size_t) i] > value + 0.5f && meterHold[(size_t) i] > meterMinDb)
+        else
         {
-            const float level = juce::jlimit (meterMinDb, 0.0f, meterHold[(size_t) i]);
-            const float y = barBottom - (level - meterMinDb) / (0.0f - meterMinDb) * barHeight;
-
-            g.setColour ((level >= -0.5f ? red : juce::Colours::white).withAlpha (0.95f));
-            g.fillRoundedRectangle (bar.getX() - 3.0f, y - 1.0f, bar.getWidth() + 6.0f, 2.0f, 1.0f);
+            g.setColour (correlationColour (segmentValue).withAlpha (0.16f));
+            g.fillRoundedRectangle (block, 1.5f);
         }
-
-        // clip bar above the peak meter: lit while clipped
-        if (columnClipping)
-        {
-            g.setColour (red.withAlpha (0.35f));
-            g.fillRoundedRectangle (bar.getX() - 2.0f, bar.getY() - 7.0f, bar.getWidth() + 4.0f, 6.0f, 3.0f);
-            g.setColour (red);
-            g.fillRoundedRectangle (bar.getX(), bar.getY() - 6.0f, bar.getWidth(), 4.0f, 2.0f);
-        }
-
-        // value, name and unit
-        g.setFont (13.0f);
-        g.setColour (columnClipping ? juce::Colour (0xffff5a5a) : juce::Colours::white);
-        g.drawText (meterText (textValues[i]), juce::Rectangle<int> (columnX, valuesRow.getY(), columnWidth, 18),
-                    juce::Justification::centred);
-
-        g.setFont (10.0f);
-        g.setColour (columnClipping ? juce::Colour (0xffff5a5a) : juce::Colours::white.withAlpha (0.7f));
-        g.drawText (names[i], juce::Rectangle<int> (columnX, footer.getY(), columnWidth, 14), juce::Justification::centred);
-        g.setFont (9.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
-        g.drawText (units[i], juce::Rectangle<int> (columnX, footer.getY() + 14, columnWidth, 13), juce::Justification::centred);
     }
+
+    // markers: centre line and the lowest recent value
+    g.setColour (juce::Colours::white.withAlpha (0.55f));
+    g.drawVerticalLine ((int) barArea.getCentreX(), barArea.getY() - 3.0f, barArea.getBottom() + 3.0f);
+
+    if (corrMinHold < value - 0.03f)
+    {
+        const float x = barArea.getX() + (corrMinHold + 1.0f) * 0.5f * barArea.getWidth();
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        g.fillRoundedRectangle (x - 1.0f, barArea.getY() - 3.0f, 2.0f, barArea.getHeight() + 6.0f, 1.0f);
+    }
+
+    // scale
+    auto scaleRow = inner.removeFromTop (14);
+    g.setFont (10.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.45f));
+    g.drawText ("-1", scaleRow, juce::Justification::centredLeft);
+    g.drawText ("0", scaleRow, juce::Justification::centred);
+    g.drawText ("+1", scaleRow, juce::Justification::centredRight);
+
+    // explanation line
+    g.setColour (juce::Colours::white.withAlpha (0.35f));
+    g.drawText ("+1 mono   0 wide   -1 opposite phase", inner.removeFromTop (14), juce::Justification::centred);
 }
 
 void SpectrumAnalyzerEditor::paint (juce::Graphics& g)
@@ -1629,45 +1574,23 @@ void SpectrumAnalyzerEditor::paint (juce::Graphics& g)
     const auto& s = audioProcessor.settings;
     g.fillAll (backgrounds[juce::jlimit (0, 3, s.background.load())]);
 
-    const bool analyzerOn = s.showAnalyzer.load();
+    const bool spectrogramOn = s.showSpectrogram.load();
     const bool scopeOn = s.showScope.load();
-    const bool metersOn = s.showLoudness.load();
+    const bool phaseOn = s.showPhase.load();
 
-    const int mode = juce::jlimit (0, 2, s.stereoMode.load());
-    const bool stereo = (mode != 0);
+    drawSignature (g);
 
-    // signature
-    const auto header = getLocalBounds().toFloat().removeFromTop (32.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.85f));
-    g.setFont (14.0f);
-    g.drawText ("Made by Mugen", header.toNearestInt().withTrimmedLeft (14).withWidth (120), juce::Justification::centredLeft);
+    // version number, next to the Settings button
+    g.setColour (juce::Colours::white.withAlpha (0.35f));
+    g.setFont (11.0f);
+    g.drawText (pluginVersionText, juce::Rectangle<int> (getWidth() - 116 - 50, 4, 44, 26), juce::Justification::centredRight);
 
-    // legend (two-curve modes): click a name to hide / show that curve
-    if (analyzerOn && stereo)
-    {
-        const auto colourA = juce::Colour (s.colourStereoA.load());
-        const auto colourB = juce::Colour (s.colourB.load());
-
-        auto drawLegend = [&] (juce::Rectangle<int> r, juce::Colour c, const juce::String& name, bool visible)
-        {
-            const float ly = (float) r.getCentreY();
-            g.setColour (c.withAlpha (visible ? 1.0f : 0.25f));
-            g.drawLine ((float) r.getX() + 4.0f, ly, (float) r.getX() + 22.0f, ly, 2.5f);
-            g.setColour (juce::Colours::white.withAlpha (visible ? 0.85f : 0.3f));
-            g.setFont (12.0f);
-            g.drawText (name, r.withTrimmedLeft (28), juce::Justification::centredLeft);
-        };
-
-        drawLegend (legendA, colourA, (mode == 1) ? "L" : "Mid", showA);
-        drawLegend (legendB, colourB, (mode == 1) ? "R" : "Side", showB);
-    }
-
-    if (analyzerOn)
-        drawAnalyzer (g);
+    if (spectrogramOn)
+        drawSpectrogram (g);
 
     if (scopeOn)
     {
-        if (analyzerOn)
+        if (spectrogramOn)
         {
             g.setColour (juce::Colours::white.withAlpha (0.10f));
             g.drawHorizontalLine ((int) getScopeBounds().getY() - 6, 0.0f, getMainArea().getRight());
@@ -1676,14 +1599,17 @@ void SpectrumAnalyzerEditor::paint (juce::Graphics& g)
         drawScope (g, getScopeBounds());
     }
 
-    if (metersOn)
-        drawMeters (g, getMetersBounds());
+    if (phaseOn)
+    {
+        drawGoniometer (g, getGoniometerBounds());
+        drawCorrelation (g, getCorrelationBounds());
+    }
 
-    if (! analyzerOn && ! scopeOn && ! metersOn)
+    if (! spectrogramOn && ! scopeOn && ! phaseOn)
     {
         g.setColour (juce::Colours::white.withAlpha (0.4f));
         g.setFont (14.0f);
-        g.drawText ("Turn on Analyzer, Scope or Meters above", getContentBounds().toNearestInt(), juce::Justification::centred);
+        g.drawText ("Turn on Spectrogram, Scope or Phase above", getContentBounds().toNearestInt(), juce::Justification::centred);
     }
 
     // settings panel (background and texts; the controls are drawn on top)
@@ -1696,18 +1622,26 @@ void SpectrumAnalyzerEditor::paint (juce::Graphics& g)
 
         // which labels belong to the current page
         const int firstLabels[] = { 0, 6, 11, 14 };
-        const int lastLabels[]  = { 5, 10, 13, 15 };
+        const int lastLabels[]  = { 5, 10, 13, 17 };
         const int page = juce::jlimit (0, 3, panelPage);
 
         g.setColour (juce::Colours::white.withAlpha (0.7f));
         g.setFont (12.0f);
         for (int i = firstLabels[page]; i <= lastLabels[page]; ++i)
-        {
-            juce::String text = labelTexts[(size_t) i];
-            if (i == 0 && stereo && s.colourMode.load() == 1)
-                text = "Color mode (rainbow: Mix only)";
+            g.drawText (labelTexts[(size_t) i], labelRects[(size_t) i], juce::Justification::centredLeft);
 
-            g.drawText (text, labelRects[(size_t) i], juce::Justification::centredLeft);
+        // preview of the colour map
+        if (page == 0)
+        {
+            const auto preview = colourMapPreviewRect.toFloat();
+            const int steps = juce::jmax (1, (int) preview.getWidth());
+
+            for (int x = 0; x < steps; ++x)
+            {
+                const float t = (float) x / (float) juce::jmax (1, steps - 1);
+                g.setColour (colourLut[(size_t) (t * 255.0f + 0.5f)]);
+                g.fillRect (preview.getX() + (float) x, preview.getY(), 1.0f, preview.getHeight());
+            }
         }
 
         // sidechain hint (Scope page)
@@ -1718,19 +1652,6 @@ void SpectrumAnalyzerEditor::paint (juce::Graphics& g)
             g.drawFittedText ("Sidechain: in your DAW, send the kick to this plugin's sidechain input. "
                               "The kick is drawn under the bass.",
                               scopeHintRect, juce::Justification::topLeft, 4);
-        }
-
-        // rainbow bar behind the hue slider
-        if (hueSlider.isVisible())
-        {
-            const auto bar = hueSlider.getBounds().toFloat()
-                                 .withSizeKeepingCentre ((float) hueSlider.getWidth() - 16.0f, 6.0f);
-            juce::ColourGradient hueGrad (juce::Colour::fromHSV (0.0f, 0.75f, 1.0f, 1.0f), bar.getX(), 0.0f,
-                                          juce::Colour::fromHSV (1.0f, 0.75f, 1.0f, 1.0f), bar.getRight(), 0.0f, false);
-            for (int i = 1; i < 6; ++i)
-                hueGrad.addColour ((double) i / 6.0, juce::Colour::fromHSV ((float) i / 6.0f, 0.75f, 1.0f, 1.0f));
-            g.setGradientFill (hueGrad);
-            g.fillRoundedRectangle (bar, 3.0f);
         }
     }
 }

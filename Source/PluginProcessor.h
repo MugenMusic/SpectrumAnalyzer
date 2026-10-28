@@ -57,10 +57,11 @@ class ParallaxProcessor : public juce::AudioProcessor
 public:
     static constexpr int maxFftOrder = 14;                 // largest analysis: 2^14 = 16384 samples
     static constexpr int maxFftSize  = 1 << maxFftOrder;
-    static constexpr int scopeRingSize = 1 << 17;          // scope history (decimated samples)
+    static constexpr int scopeRingSize = 1 << 20;          // scope history: real samples, about 20 s
 
-    static constexpr int numScopeFilters = 5;
-    static constexpr float scopeCutoffs[numScopeFilters] = { 100.0f, 150.0f, 200.0f, 300.0f, 500.0f };
+    // scope filter: 0 = off (the real signal), then low-pass cut-off frequencies (applied without delay)
+    static constexpr int numScopeFilters = 6;
+    static constexpr float scopeCutoffs[numScopeFilters] = { 0.0f, 100.0f, 150.0f, 200.0f, 300.0f, 500.0f };
 
     ParallaxProcessor();
     ~ParallaxProcessor() override = default;
@@ -94,7 +95,7 @@ public:
     void copyLatestSamples (float* destination, int channel, int count, int offset = 0) const;
     double getCurrentSampleRate() const { return currentSampleRate.load(); }
 
-    // Scope: low-passed, decimated mono signals. channel 0 = input, 1 = sidechain; k = decimated index
+    // Scope: the real samples (mono sum, no filter). channel 0 = input, 1 = sidechain; k = absolute sample index
     float readScopeSample (int channel, int64_t k) const
     {
         if (k < 0)
@@ -105,8 +106,6 @@ public:
     }
 
     int64_t getAbsoluteWritePosition() const { return absWrite.load (std::memory_order_acquire); }
-    int getScopeDecimation() const { return scopeDecimation.load(); }
-    double getScopeRate() const { return currentSampleRate.load() / (double) scopeDecimation.load(); }
     bool isSidechainActive() const { return sidechainActive.load(); }
 
     HostInfo getHostInfo() const
@@ -144,7 +143,7 @@ public:
 
         // scope
         std::atomic<int>      scopeTime       { 10 };           // index in the scope time list (10 = 1/4 note)
-        std::atomic<int>      scopeFilter     { 2 };            // index in scopeCutoffs (2 = 200 Hz)
+        std::atomic<int>      scopeFilter     { 0 };            // index in scopeCutoffs (0 = off, the real signal)
         std::atomic<uint32_t> scopeColour     { 0xff35e0c2 };   // scope: input (bass)
         std::atomic<uint32_t> scopeColourSide { 0xffff9a3c };   // scope: sidechain (kick)
 
@@ -168,12 +167,7 @@ private:
 
     std::atomic<int64_t> absWrite { 0 };                    // samples written so far
     std::atomic<double> currentSampleRate { 44100.0 };
-    std::atomic<int> scopeDecimation { 8 };
     std::atomic<bool> sidechainActive { false };
-
-    // scope filters (audio thread only): input and sidechain, two cascaded stages each
-    Biquad scopeLpMain[2], scopeLpSide[2];
-    int appliedScopeFilter = -1;
 
     mutable juce::SpinLock hostLock;
     HostInfo hostInfo;

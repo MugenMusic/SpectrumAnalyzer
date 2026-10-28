@@ -355,7 +355,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addChildComponent (scopeTimeBox);
 
     for (int i = 0; i < ParallaxProcessor::numScopeFilters; ++i)
-        scopeFilterBox.addItem ("Low-pass " + juce::String ((int) ParallaxProcessor::scopeCutoffs[i]) + " Hz", i + 1);
+        scopeFilterBox.addItem (i == 0 ? juce::String ("Off (real signal)")
+                                       : "Low-pass " + juce::String ((int) ParallaxProcessor::scopeCutoffs[i]) + " Hz", i + 1);
     scopeFilterBox.setSelectedId (juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load()) + 1,
                                   juce::dontSendNotification);
     scopeFilterBox.onChange = [this] { audioProcessor.settings.scopeFilter = scopeFilterBox.getSelectedId() - 1; };
@@ -916,25 +917,26 @@ void ParallaxEditor::addSpectrogramColumn()
     spectrogramWriteCol = (spectrogramWriteCol + 1) % spectrogramCols;
 }
 
-// Scope: the input (bass) and the sidechain (kick), low-passed. With a note length (1/4, 1/8 ...)
-// and the DAW playing, the window is lined up with the beat grid, so the same beat always sits
-// at the same place. Otherwise it is aligned on a rising zero crossing so it stays still.
+// Scope: the input (bass) and the sidechain (kick), shown as the real samples. With a note length
+// (1/4, 1/8 ...) and the DAW playing, the window is placed on the exact beat grid: the sample that
+// plays on the beat is drawn exactly on the beat line. Otherwise the window is aligned on a rising
+// zero crossing so it stays still. An optional low-pass filter is applied without any delay.
 void ParallaxEditor::updateScope()
 {
     const auto& settings = audioProcessor.settings;
+    auto& proc = audioProcessor;
 
-    const double rate = audioProcessor.getScopeRate();                   // decimated sample rate
-    const int decimation = audioProcessor.getScopeDecimation();
-    const double fs = audioProcessor.getCurrentSampleRate();
-    const int64_t nowAbs = audioProcessor.getAbsoluteWritePosition();
-    const int64_t nowK = nowAbs / decimation;                            // decimated samples written so far
-    const HostInfo host = audioProcessor.getHostInfo();
+    const double fs = proc.getCurrentSampleRate();
+    const int64_t nowAbs = proc.getAbsoluteWritePosition();
+    const HostInfo host = proc.getHostInfo();
 
     const auto& option = scopeOptions[juce::jlimit (0, numScopeOptions - 1, settings.scopeTime.load())];
-    const int maxWindow = ParallaxProcessor::scopeRingSize / 2 - 32;
+    const int maxWindow = ParallaxProcessor::scopeRingSize / 2 - 8192;
     const double bpm = (host.valid && host.bpm > 1.0) ? host.bpm : 120.0;
+    const double samplesPerQuarter = 60.0 / bpm * fs;
 
     // length of the window
+    double quarters = 0.0;
     double windowSeconds;
 
     if (option.milliseconds > 0.0)
@@ -943,39 +945,28 @@ void ParallaxEditor::updateScope()
     }
     else
     {
-        double quarters = option.quarters;
+        quarters = option.quarters;
         if (quarters < 0.0)                                              // bars
             quarters = -quarters * (double) host.sigNum * 4.0 / (double) juce::jmax (1, host.sigDen);
 
         windowSeconds = quarters * 60.0 / bpm;
     }
 
-    const int windowSamples = juce::jlimit (16, maxWindow, (int) std::lround (windowSeconds * rate));
+    const int windowSamples = juce::jlimit (64, maxWindow, (int) std::llround (windowSeconds * fs));
     const bool beatSynced = (option.milliseconds <= 0.0) && host.valid && host.playing && host.bpm > 1.0;
-    const bool sideActive = audioProcessor.isSidechainActive();
+    const bool sideActive = proc.isSidechainActive();
 
-    int filled = windowSamples;        // how much of the window is already drawn with fresh data
+    int64_t startAbs = nowAbs - windowSamples;      // absolute index of the first sample of the window
+    int64_t filledRaw = windowSamples;              // how much of the window is already drawn with fresh data
 
     if (beatSynced)
     {
-        // where are we inside the current window?
-        const double samplesPerQuarterAbs = 60.0 / host.bpm * fs;
-        const double nowPpq = host.ppqStart + (double) (nowAbs - host.absStart) / samplesPerQuarterAbs;
-        const double samplesPerQuarter = 60.0 / host.bpm * rate;
-        const double windowQuarters = (double) windowSamples / samplesPerQuarter;
-        const double startPpq = std::floor (nowPpq / windowQuarters) * windowQuarters;
-        const double elapsed = juce::jlimit (0.0, windowQuarters, nowPpq - startPpq);
+        // exact position of "now" on the beat grid, then the start of the current window on that grid
+        const double nowPpq = host.ppqStart + (double) (nowAbs - host.absStart) / samplesPerQuarter;
+        const double startPpq = std::floor (nowPpq / quarters) * quarters;
 
-        filled = juce::jlimit (0, windowSamples, (int) std::lround (elapsed * samplesPerQuarter));
-        const int64_t startK = nowK - filled;
-
-        for (int i = 0; i < windowSamples; ++i)
-        {
-            // the part not reached yet shows the previous cycle
-            const int64_t k = (i < filled) ? startK + i : startK + i - windowSamples;
-            scopeData[(size_t) i]     = audioProcessor.readScopeSample (0, k);
-            scopeDataSide[(size_t) i] = audioProcessor.readScopeSample (1, k);
-        }
+        startAbs = nowAbs - (int64_t) std::llround ((nowPpq - startPpq) * samplesPerQuarter);
+        filledRaw = juce::jlimit<int64_t> (0, windowSamples, nowAbs - startAbs);
     }
     else
     {
@@ -985,34 +976,150 @@ void ParallaxEditor::updateScope()
         if (sideActive)
         {
             float peak = 0.0f;
-            for (int i = 0; i < windowSamples; ++i)
-                peak = std::max (peak, std::abs (audioProcessor.readScopeSample (1, nowK - 1 - i)));
+            for (int i = 0; i < windowSamples; i += 8)
+                peak = std::max (peak, std::abs (proc.readScopeSample (1, nowAbs - 1 - i)));
 
             if (peak > 0.003f)
                 triggerChannel = 1;
         }
 
-        int64_t start = nowK - windowSamples;
-
-        for (int64_t c = nowK - windowSamples; c >= nowK - 2 * (int64_t) windowSamples && c > 0; --c)
+        // rising zero crossing; the average of a few samples before and after must agree (ignores noise)
+        auto average = [&] (int64_t from, int n)
         {
-            if (audioProcessor.readScopeSample (triggerChannel, c - 1) < 0.0f
-                && audioProcessor.readScopeSample (triggerChannel, c) >= 0.0f)
+            float sum = 0.0f;
+            for (int j = 0; j < n; ++j)
+                sum += proc.readScopeSample (triggerChannel, from + j);
+            return sum / (float) n;
+        };
+
+        for (int64_t c = nowAbs - windowSamples; c >= nowAbs - 2 * (int64_t) windowSamples && c > 32; --c)
+        {
+            if (proc.readScopeSample (triggerChannel, c - 1) < 0.0f
+                && proc.readScopeSample (triggerChannel, c) >= 0.0f
+                && average (c - 16, 16) < 0.0f
+                && average (c, 16) > 0.0f)
             {
-                start = c;
+                startAbs = c;
                 break;
             }
         }
+    }
 
-        for (int i = 0; i < windowSamples; ++i)
+    // sample i of the window: in beat sync, the part not reached yet shows the previous cycle
+    auto absOf = [&] (int64_t i) -> int64_t
+    {
+        return (beatSynced && i >= filledRaw) ? startAbs + i - windowSamples : startAbs + i;
+    };
+
+    const float cutoff = ParallaxProcessor::scopeCutoffs[juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1,
+                                                                       settings.scopeFilter.load())];
+    int count = 0;
+    int filledOut = 0;
+
+    for (int channel = 0; channel < 2; ++channel)
+    {
+        if (channel == 1 && ! sideActive)
+            continue;
+
+        auto& out = (channel == 0) ? scopeData : scopeDataSide;
+
+        if (cutoff <= 0.0f)
         {
-            scopeData[(size_t) i]     = audioProcessor.readScopeSample (0, start + i);
-            scopeDataSide[(size_t) i] = audioProcessor.readScopeSample (1, start + i);
+            // ---- the real signal
+            const int step = (windowSamples + scopeMaxPoints / 2 - 1) / (scopeMaxPoints / 2);   // samples per block
+
+            if (step <= 1)
+            {
+                for (int i = 0; i < windowSamples; ++i)
+                    out[(size_t) i] = proc.readScopeSample (channel, absOf (i));
+
+                count = windowSamples;
+                filledOut = (int) filledRaw;
+            }
+            else
+            {
+                // many samples per point: keep the lowest and highest sample of every block (no peak is lost)
+                const int blocks = (windowSamples + step - 1) / step;
+
+                for (int b = 0; b < blocks; ++b)
+                {
+                    float lo = proc.readScopeSample (channel, absOf ((int64_t) b * step));
+                    float hi = lo;
+
+                    for (int j = 1; j < step && (int64_t) b * step + j < windowSamples; ++j)
+                    {
+                        const float v = proc.readScopeSample (channel, absOf ((int64_t) b * step + j));
+                        lo = std::min (lo, v);
+                        hi = std::max (hi, v);
+                    }
+
+                    out[(size_t) (2 * b)]     = lo;
+                    out[(size_t) (2 * b + 1)] = hi;
+                }
+
+                count = 2 * blocks;
+                filledOut = 2 * (int) ((filledRaw + step - 1) / step);
+            }
+        }
+        else
+        {
+            // ---- low-pass without delay: filter forwards and backwards (zero phase)
+            const int avg = juce::jmax (1, (windowSamples + 39999) / 40000);       // block average for long windows
+            const int n = (windowSamples + avg - 1) / avg;
+            const double rate = fs / (double) avg;
+            const int pre = juce::jlimit (32, 20000, (int) std::ceil (4.0 * rate / (double) cutoff));
+            const int pad = juce::jmin (pre, n - 1);
+
+            std::vector<double> x ((size_t) (pre + n + pad));
+
+            for (int b = -pre; b < n; ++b)
+            {
+                double sum = 0.0;
+                int used = 0;
+
+                for (int j = 0; j < avg; ++j)
+                {
+                    const int64_t i = (int64_t) b * avg + j;
+                    if (i >= windowSamples)
+                        break;
+
+                    sum += (double) proc.readScopeSample (channel, absOf (i));
+                    ++used;
+                }
+
+                x[(size_t) (b + pre)] = used > 0 ? sum / (double) used : 0.0;
+            }
+
+            // odd reflection at the right end, so the backwards pass does not start from silence
+            const double last = x[(size_t) (pre + n - 1)];
+            for (int k = 0; k < pad; ++k)
+                x[(size_t) (pre + n + k)] = 2.0 * last - x[(size_t) (pre + n - 2 - k)];
+
+            Biquad stage1, stage2;
+            auto pass = [&]
+            {
+                designLowpassBiquad (stage1, rate, juce::jmin ((double) cutoff, 0.45 * rate), 0.70710678);
+                designLowpassBiquad (stage2, rate, juce::jmin ((double) cutoff, 0.45 * rate), 0.70710678);
+
+                for (auto& v : x)
+                    v = stage2.process (stage1.process (v));
+            };
+
+            pass();
+            std::reverse (x.begin(), x.end());
+            pass();
+            std::reverse (x.begin(), x.end());
+
+            for (int i = 0; i < n; ++i)
+                out[(size_t) i] = (float) x[(size_t) (pre + i)];
+
+            count = n;
+            filledOut = (int) ((filledRaw + avg - 1) / avg);
         }
     }
 
-    scopeCount = windowSamples;
-    scopeFilled = filled;
+    scopeCount = count;
+    scopeFilled = juce::jlimit (0, count, filledOut);
     scopeSynced = beatSynced;
     scopeSideActive = sideActive;
     scopeLabel = option.label;
@@ -1417,7 +1524,8 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     // title
     const int filterIndex = juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load());
     const juce::String title = "SCOPE   " + scopeLabel + (scopeSynced ? "  (beat sync)" : "  (free)")
-                             + "   low-pass " + juce::String ((int) ParallaxProcessor::scopeCutoffs[filterIndex]) + " Hz";
+                             + (filterIndex == 0 ? juce::String ("   real signal")
+                                                 : "   low-pass " + juce::String ((int) ParallaxProcessor::scopeCutoffs[filterIndex]) + " Hz");
 
     g.setColour (juce::Colours::white.withAlpha (0.45f));
     g.setFont (11.0f);

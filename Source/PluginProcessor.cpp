@@ -20,15 +20,6 @@ ParallaxProcessor::ParallaxProcessor()
 void ParallaxProcessor::prepareToPlay (double sampleRate, int)
 {
     currentSampleRate = sampleRate;
-    scopeDecimation = juce::jmax (1, (int) std::lround (sampleRate / 6000.0));   // scope runs at about 6 kHz
-    appliedScopeFilter = -1;                                                      // redesign the scope filters
-
-    for (int i = 0; i < 2; ++i)
-    {
-        scopeLpMain[i].reset();
-        scopeLpSide[i].reset();
-    }
-
     corrLL = corrRR = corrLR = 0.0;
 }
 
@@ -87,22 +78,6 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     sidechainActive.store (sidechainOn);
 
-    // scope filters: redesign when the setting changes
-    const int wantedFilter = juce::jlimit (0, numScopeFilters - 1, settings.scopeFilter.load());
-    if (wantedFilter != appliedScopeFilter)
-    {
-        const double fs = currentSampleRate.load();
-        const double cutoff = juce::jmin ((double) scopeCutoffs[wantedFilter], 0.45 * fs);
-
-        for (int i = 0; i < 2; ++i)
-        {
-            designLowpassBiquad (scopeLpMain[i], fs, cutoff, 0.70710678);
-            designLowpassBiquad (scopeLpSide[i], fs, cutoff, 0.70710678);
-        }
-
-        appliedScopeFilter = wantedFilter;
-    }
-
     // tempo and position from the DAW (used to line the scope up with the beat)
     const int64_t absStart = absWrite.load (std::memory_order_relaxed);
 
@@ -144,7 +119,6 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const double alpha = 1.0 - std::exp (-1.0 / (tau * currentSampleRate.load()));
 
     // Keeps the latest samples in circular buffers. The sound is NOT changed.
-    const int decimation = scopeDecimation.load();
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -160,23 +134,10 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         corrRR += alpha * (r * r - corrRR);
         corrLR += alpha * (l * r - corrLR);
 
-        // scope signals: mono sum, low-passed
-        const double inputMono = 0.5 * (l + r);
-        const double inputFiltered = scopeLpMain[1].process (scopeLpMain[0].process (inputMono));
-
-        double sideFiltered = 0.0;
-        if (sidechainOn)
-        {
-            const double sideMono = 0.5 * ((double) sideLeft[i] + (double) sideRight[i]);
-            sideFiltered = scopeLpSide[1].process (scopeLpSide[0].process (sideMono));
-        }
-
-        if ((a % decimation) == 0)
-        {
-            const size_t k = (size_t) ((a / decimation) & (scopeRingSize - 1));
-            scopeRingMain[k].store ((float) inputFiltered, std::memory_order_relaxed);
-            scopeRingSide[k].store ((float) sideFiltered,  std::memory_order_relaxed);
-        }
+        // scope signals: the real samples (mono sum), no filter and no decimation
+        const size_t slot = (size_t) (a & (scopeRingSize - 1));
+        scopeRingMain[slot].store ((float) (0.5 * (l + r)), std::memory_order_relaxed);
+        scopeRingSide[slot].store (sidechainOn ? 0.5f * (sideLeft[i] + sideRight[i]) : 0.0f, std::memory_order_relaxed);
     }
 
     absWrite.store (absStart + numSamples, std::memory_order_release);
@@ -253,7 +214,7 @@ void ParallaxProcessor::setStateInformation (const void* data, int sizeInBytes)
             settings.range               = xml->getIntAttribute ("range", 1);
             settings.tilt                = xml->getIntAttribute ("tilt", 1);
             settings.scopeTime           = xml->getIntAttribute ("scopeTime", 10);
-            settings.scopeFilter         = xml->getIntAttribute ("scopeFilter", 2);
+            settings.scopeFilter         = xml->getIntAttribute ("scopeFilter", 0);
             settings.scopeColour         = colourOf ("scopeColour", "ff35e0c2");
             settings.scopeColourSide     = colourOf ("scopeColourSide", "ffff9a3c");
             settings.gonioStyle          = xml->getIntAttribute ("gonioStyle", 0);

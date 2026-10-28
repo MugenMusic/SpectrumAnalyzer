@@ -205,7 +205,8 @@ private:
     static constexpr int spectrogramRows = 512;        // frequency resolution of the picture
     static constexpr int gonioSize = 320;              // goniometer picture (pixels)
     using Spectrum = std::array<float, maxBins>;
-    using ScopeBuffer = std::array<float, ParallaxProcessor::scopeRingSize / 2>;
+    static constexpr int scopeMaxPoints = 1 << 16;     // points kept for drawing the scope
+    using ScopeBuffer = std::array<float, scopeMaxPoints>;
 
     void timerCallback() override;
     void rebuildFft (int newSize);

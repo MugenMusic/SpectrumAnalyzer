@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.0";
+    constexpr const char* pluginVersionText = "v0.9.3";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -98,10 +98,12 @@ namespace
     juce::String noteName (float freq)
     {
         static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        const int midi = (int) std::lround (69.0 + 12.0 * std::log2 ((double) freq / 440.0));
+        const double exact = 69.0 + 12.0 * std::log2 ((double) freq / 440.0);
+        const int midi = (int) std::lround (exact);
+        const int cents = (int) std::lround ((exact - (double) midi) * 100.0);
         const int index = ((midi % 12) + 12) % 12;
-        const int octave = midi / 12 - 1;
-        return juce::String (names[index]) + juce::String (octave);
+        const int octave = (int) std::floor ((double) midi / 12.0) - 1;
+        return juce::String (names[index]) + juce::String (octave) + "  " + (cents >= 0 ? "+" : "") + juce::String (cents) + " c";
     }
 
     // ---- colour maps -------------------------------------------------------------------------
@@ -397,7 +399,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     {
         struct G { CardGear* gear; int page; };
         for (auto item : { G { &gearAnalyzer, 4 }, G { &gearSpectro, 1 }, G { &gearScope, 2 },
-                           G { &gearPhase, 3 }, G { &gearLoudness, 5 } })
+                           G { &gearPhase, 3 }, G { &gearCorrelation, 3 }, G { &gearLoudness, 5 } })
         {
             const int page = item.page;
             item.gear->onClick = [this, page] { openSection (page); };
@@ -597,6 +599,14 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     anaFillBox.onChange = [this] { audioProcessor.settings.anaFill = (anaFillBox.getSelectedId() == 1) ? 1 : 0; };
     addChildComponent (anaFillBox);
 
+    anaRefSaveButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
+    anaRefClearButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
+    anaRefSaveButton.onClick = [this] { anaRefDb = anaSmoothDb; anaRefOn = true; repaint(); };
+    anaRefClearButton.onClick = [this] { anaRefOn = false; repaint(); };
+    addChildComponent (anaRefSaveButton);
+    addChildComponent (anaRefClearButton);
+    anaRefDb.fill (floorDb);
+
     swatchesAna.setSelectedFromColour (juce::Colour (s.anaColour.load()));
     swatchesAna.onPick = [this] (juce::Colour c) { audioProcessor.settings.anaColour = c.getARGB(); };
     addChildComponent (swatchesAna);
@@ -747,7 +757,7 @@ void ParallaxEditor::updatePanelVisibility()
     show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
           open && panelPage == 3);
 
-    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &thicknessSliderB, &swatchesAna }, open && panelPage == 4);
+    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton }, open && panelPage == 4);
 
     show ({ &loudTargetBox, &loudRangeBox, &loudSchemeBox, &swatchesLoudLow, &swatchesLoudTarget, &swatchesLoudOver },
           open && panelPage == 5);
@@ -795,6 +805,7 @@ void ParallaxEditor::updateGearButtons()
         { &gearSpectro, getPlotBounds(), s.showSpectrogram.load(), 1 },
         { &gearScope, getScopeBounds(), s.showScope.load(), 2 },
         { &gearPhase, getGoniometerBounds(), s.showPhase.load(), 3 },
+        { &gearCorrelation, getCorrelationBounds(), s.showPhase.load(), 3 },
         { &gearLoudness, getLoudnessColumn(), s.showLoudness.load(), 5 } };
 
     for (const auto& item : items)
@@ -1147,6 +1158,15 @@ void ParallaxEditor::resized()
 
         label (col, 4, "Curve color");
         swatchesAna.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        label (col, 4, "Reference curve (compare with the live curve)");
+        {
+            auto row = col.removeFromTop (24);
+            anaRefSaveButton.setBounds (row.removeFromLeft (row.getWidth() / 2 - 3));
+            row.removeFromLeft (6);
+            anaRefClearButton.setBounds (row);
+        }
         pageBottom[4] = col.getY();
     }
 
@@ -1688,6 +1708,12 @@ void ParallaxEditor::updateAnalyzer()
                 anaReadout1 = frequencyText (freq) + "   " + noteName (freq);
                 anaReadout2 = juce::String (anaSmoothDb[index], 1) + " dB";
 
+                if (anaRefOn)
+                {
+                    const float diff = anaSmoothDb[index] - anaRefDb[index];
+                    anaReadout2 += "   vs ref " + juce::String (diff >= 0.0f ? "+" : "") + juce::String (diff, 1);
+                }
+
                 if (s.anaPeak.load() != 0)
                     anaReadout2 += "   peak " + juce::String (anaPeakDb[index], 1);
             }
@@ -1908,6 +1934,9 @@ void ParallaxEditor::timerCallback()
 
         const float target = audioProcessor.correlation.load();
         corrShown += (target - corrShown) * 0.35f;
+
+        for (size_t b = 0; b < 3; ++b)
+            bandShown[b] += (audioProcessor.correlationBand[b].load() - bandShown[b]) * 0.25f;
 
         if (++corrHistoryTick >= 3)                             // 10 values per second
         {
@@ -2422,6 +2451,7 @@ void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> 
     g.setFont (11.0f);
     g.setColour (juce::Colours::white.withAlpha (0.5f));
     g.drawText ("CORRELATION", header, juce::Justification::centredLeft);
+    header.removeFromRight (22);                               // room for the gear
 
     const juce::String status = (value >= 0.5f) ? "Mono-safe" : (value >= 0.0f ? "Wide stereo" : "Out of phase");
     g.setColour (valueColour);
@@ -2486,8 +2516,49 @@ void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> 
     g.setColour (juce::Colours::white.withAlpha (0.35f));
     g.drawText ("+1 mono   0 wide   -1 opposite phase", inner.removeFromTop (14), juce::Justification::centred);
 
-    // history of the last 30 seconds fills the rest of the card
+    // correlation per band: low, mid and high
     inner.removeFromTop (8);
+
+    if (inner.getHeight() >= 100)
+    {
+        const char* names[] = { "LOW  < 150 Hz", "MID", "HIGH  > 2.5 kHz" };
+
+        for (int b = 0; b < 3; ++b)
+        {
+            auto row = inner.removeFromTop (18);
+            const float v = juce::jlimit (-1.0f, 1.0f, bandShown[(size_t) b]);
+            const auto c = corrColourFor (v);
+
+            auto labelArea = row.removeFromLeft (92);
+            g.setFont (10.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.5f));
+            g.drawText (names[b], labelArea, juce::Justification::centredLeft);
+
+            auto valueArea = row.removeFromRight (36);
+            g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
+            g.setColour (c);
+            g.drawText ((v >= 0.0f ? "+" : "") + juce::String (v, 2), valueArea, juce::Justification::centredRight);
+
+            const auto track = row.toFloat().reduced (2.0f, 6.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.08f));
+            g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
+
+            const float centreX = track.getCentreX();
+            const float valueX = track.getX() + (v + 1.0f) * 0.5f * track.getWidth();
+            g.setColour (c);
+            g.fillRoundedRectangle (juce::Rectangle<float> (juce::jmin (centreX, valueX), track.getY(),
+                                                            std::abs (valueX - centreX) + 1.0f, track.getHeight()),
+                                    track.getHeight() * 0.5f);
+
+            g.setColour (juce::Colours::white.withAlpha (0.5f));
+            g.drawVerticalLine ((int) centreX, track.getY() - 2.0f, track.getBottom() + 2.0f);
+        }
+
+        inner.removeFromTop (6);
+    }
+
+    // history of the last 30 seconds fills the rest of the card
+    inner.setBottom ((int) area.getBottom() - 8);
 
     if (inner.getHeight() >= 40)
     {
@@ -2619,6 +2690,30 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
             g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.50f), 0.0f, plot.getY(),
                                                      colour.withAlpha (0.03f), 0.0f, plot.getBottom(), false));
             g.fillPath (fill);
+        }
+
+        // saved reference curve
+        if (anaRefOn)
+        {
+            juce::Path ref;
+
+            for (int p = 0; p < anaPoints; ++p)
+            {
+                const float x = plot.getX() + plot.getWidth() * ((float) p + 0.5f) / (float) anaPoints;
+                const float y = yForDb (anaRefDb[(size_t) p]);
+
+                if (p == 0) ref.startNewSubPath (x, y);
+                else        ref.lineTo (x, y);
+            }
+
+            juce::Path dashed;
+            const float pattern[] = { 6.0f, 4.0f };
+            juce::PathStrokeType (1.4f).createDashedStroke (dashed, ref, pattern, 2);
+            g.setColour (juce::Colours::white.withAlpha (0.8f));
+            g.fillPath (dashed);
+
+            g.setFont (10.0f);
+            g.drawText ("REF", juce::Rectangle<int> ((int) plot.getRight() - 90, (int) plot.getY() + 8, 30, 12), juce::Justification::centredRight);
         }
 
         // peak line

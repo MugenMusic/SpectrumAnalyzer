@@ -332,6 +332,8 @@ private:
     // spectrum analyzer: smoothed curve and peak line (dB per point, log-spaced frequencies)
     std::array<float, anaPoints> anaSmoothDb {}, anaPeakDb {};
     std::array<int, anaPoints> anaHold {};
+    std::array<float, anaPoints> anaRefDb {};             // saved reference curve
+    bool anaRefOn = false;
     juce::String anaReadout1, anaReadout2;
     float anaLastX = -1.0f;
     int anaTick = 0;
@@ -346,6 +348,7 @@ private:
     juce::Image gonioImage;
     float corrShown = 1.0f;
     float corrMinHold = 1.0f;
+    std::array<float, 3> bandShown { { 1.0f, 1.0f, 1.0f } };
     int corrMinFrames = 0;
     static constexpr int corrHistorySize = 300;           // 30 s at 10 values per second
     std::array<float, corrHistorySize> corrHistory {};
@@ -376,7 +379,8 @@ private:
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
     juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider;
-    CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearLoudness;
+    CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearCorrelation, gearLoudness;
+    juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" };
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
     struct PanelLabel { juce::String text; juce::Rectangle<int> rect; int page; };
     std::vector<PanelLabel> panelLabels;

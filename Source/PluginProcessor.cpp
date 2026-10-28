@@ -21,6 +21,11 @@ void ParallaxProcessor::prepareToPlay (double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     corrLL = corrRR = corrLR = 0.0;
+    for (int c = 0; c < 2; ++c)
+        for (int k = 0; k < 2; ++k)
+            lowPassA[c][k] = lowPassB[c][k] = 0.0;
+    for (int b = 0; b < 3; ++b)
+        bandLL[b] = bandRR[b] = bandLR[b] = 0.0;
     loudness.prepare (sampleRate);
 }
 
@@ -119,6 +124,11 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const double tau = correlationTimes[juce::jlimit (0, 2, settings.corrSpeed.load())];
     const double alpha = 1.0 - std::exp (-1.0 / (tau * currentSampleRate.load()));
 
+    // crossovers for the band correlation (150 Hz and 2.5 kHz)
+    const double twoPi = 6.283185307179586;
+    const double coefA = 1.0 - std::exp (-twoPi * 150.0 / currentSampleRate.load());
+    const double coefB = 1.0 - std::exp (-twoPi * 2500.0 / currentSampleRate.load());
+
     // Keeps the latest samples in circular buffers. The sound is NOT changed.
 
     for (int i = 0; i < numSamples; ++i)
@@ -134,6 +144,34 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         corrLL += alpha * (l * l - corrLL);
         corrRR += alpha * (r * r - corrRR);
         corrLR += alpha * (l * r - corrLR);
+
+        // the same for three bands: low, mid and high
+        {
+            double lowValue[2], midValue[2], highValue[2];
+            const double input[2] = { l, r };
+
+            for (int c = 0; c < 2; ++c)
+            {
+                lowPassA[c][0] += coefA * (input[c] - lowPassA[c][0]);
+                lowPassA[c][1] += coefA * (lowPassA[c][0] - lowPassA[c][1]);
+                lowPassB[c][0] += coefB * (input[c] - lowPassB[c][0]);
+                lowPassB[c][1] += coefB * (lowPassB[c][0] - lowPassB[c][1]);
+
+                lowValue[c]  = lowPassA[c][1];
+                midValue[c]  = lowPassB[c][1] - lowPassA[c][1];
+                highValue[c] = input[c] - lowPassB[c][1];
+            }
+
+            const double* bandL[3] = { &lowValue[0], &midValue[0], &highValue[0] };
+            const double* bandR[3] = { &lowValue[1], &midValue[1], &highValue[1] };
+
+            for (int b = 0; b < 3; ++b)
+            {
+                bandLL[b] += alpha * (*bandL[b] * *bandL[b] - bandLL[b]);
+                bandRR[b] += alpha * (*bandR[b] * *bandR[b] - bandRR[b]);
+                bandLR[b] += alpha * (*bandL[b] * *bandR[b] - bandLR[b]);
+            }
+        }
 
         // scope signals: the real samples (mono sum), no filter and no decimation
         const size_t slot = (size_t) (a & (scopeRingSize - 1));
@@ -152,6 +190,14 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const double denominator = std::sqrt (corrLL * corrRR);
     if (denominator > 1.0e-9)
         correlation.store ((float) juce::jlimit (-1.0, 1.0, corrLR / denominator), std::memory_order_relaxed);
+
+    for (int b = 0; b < 3; ++b)
+    {
+        const double d = std::sqrt (bandLL[b] * bandRR[b]);
+
+        if (d > 1.0e-10)
+            correlationBand[(size_t) b].store ((float) juce::jlimit (-1.0, 1.0, bandLR[b] / d), std::memory_order_relaxed);
+    }
 }
 
 void ParallaxProcessor::copyLatestSamples (float* destination, int channel, int count, int offset) const

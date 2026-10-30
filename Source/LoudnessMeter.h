@@ -37,6 +37,30 @@ public:
     std::atomic<float> tpRight     { silence };
     std::atomic<float> tpHold      { silence };     // highest since reset
 
+    // history for the graph: one value per second, the last 10 minutes (ring; newest = head - 1)
+    static constexpr int historySize = 600;
+    std::array<std::atomic<float>, historySize> historyMomentary, historyShort, historyRms, historyTp;
+    std::atomic<int> historyHead  { 0 };
+    std::atomic<int> historyCount { 0 };
+
+    LoudnessMeter() { clearHistory(); }
+
+    void clearHistory()
+    {
+        for (int i = 0; i < historySize; ++i)
+        {
+            historyMomentary[(size_t) i].store (silence);
+            historyShort[(size_t) i].store (silence);
+            historyRms[(size_t) i].store (silence);
+            historyTp[(size_t) i].store (silence);
+        }
+
+        historyHead.store (0);
+        historyCount.store (0);
+        secondTpMax = 0.0f;
+        sinceHistory = 0;
+    }
+
     void prepare (double sampleRate)
     {
         fs = sampleRate;
@@ -83,6 +107,8 @@ public:
                 microRaw[0] = microRaw[1] = 0.0;
             }
         }
+
+        secondTpMax = std::max (secondTpMax, std::max (blockTp[0], blockTp[1]));
 
         {
             const float left = toDb ((double) blockTp[0]);
@@ -287,6 +313,7 @@ private:
         tpLeft.store (silence);
         tpRight.store (silence);
         tpHold.store (silence);
+        clearHistory();
     }
 
     // average of the last n ten-millisecond energies of a ring
@@ -450,6 +477,26 @@ private:
             }
         }
 
+        // history for the graph: one point per second
+        if (++sinceHistory >= 100)
+        {
+            sinceHistory = 0;
+
+            const int head = historyHead.load (std::memory_order_relaxed);
+            const bool shortReady = microTotal - statsStart >= 300;
+            const bool momentaryReady = microTotal - statsStart >= 40;
+
+            historyMomentary[(size_t) head].store (momentaryReady ? (float) energyToLufs (e400) : silence, std::memory_order_relaxed);
+            historyShort[(size_t) head].store (shortReady ? (float) energyToLufs (e3s) : silence, std::memory_order_relaxed);
+            historyRms[(size_t) head].store ((float) powerToDb (activeChannels > 1 ? 0.5 * (averageOf (rawLeft, 30) + averageOf (rawRight, 30))
+                                                                                   : averageOf (rawLeft, 30)), std::memory_order_relaxed);
+            historyTp[(size_t) head].store (secondTpMax > 0.0f ? toDb ((double) secondTpMax) : silence, std::memory_order_relaxed);
+
+            secondTpMax = 0.0f;
+            historyHead.store ((head + 1) % historySize, std::memory_order_release);
+            historyCount.store (std::min (historySize, historyCount.load (std::memory_order_relaxed) + 1), std::memory_order_release);
+        }
+
         // loudness range: one short-term value per second
         if (++sinceShort >= 100)
         {
@@ -516,6 +563,9 @@ private:
 
     // ------------------------------------------------------------------ data
     static constexpr int microRing = 512;          // 5.12 s of ten-millisecond energies
+
+    float secondTpMax = 0.0f;                      // highest true peak (linear) of the current second
+    int sinceHistory = 0;
 
     double fs = 48000.0;
     int microSamples = 480;

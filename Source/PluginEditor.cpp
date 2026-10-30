@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.3";
+    constexpr const char* pluginVersionText = "v0.9.4";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -13,6 +13,8 @@ namespace
 
     constexpr float rangeTable[]         = { -60.0f, -90.0f, -120.0f };
     constexpr float tiltTable[]          = { 0.0f, 3.0f, 4.5f };       // dB per octave
+    constexpr float zoomLow[]            = { 20.0f, 20.0f, 20.0f, 150.0f, 2000.0f };      // spectrogram zoom presets
+    constexpr float zoomHigh[]           = { 20000.0f, 500.0f, 150.0f, 5000.0f, 20000.0f };
     constexpr float columnsPerFrame[]    = { 0.5f, 1.0f, 2.0f };       // spectrogram scroll: slow, medium, fast
     constexpr float gonioGainDb[]        = { 0.0f, 6.0f, 12.0f, 18.0f };
     constexpr float boostGamma[]         = { 1.0f, 0.78f, 0.62f };          // < 1 lifts the quiet colours
@@ -45,7 +47,7 @@ namespace
     {
         juce::Rectangle<float> header, numberLabel, number, delta, bars, stats;
         juce::Rectangle<int> resetButton;
-        juce::Rectangle<int> modeButtons[3];
+        juce::Rectangle<int> modeButtons[4];
     };
 
     LoudLayout makeLoudLayout (juce::Rectangle<float> column)
@@ -58,8 +60,8 @@ namespace
 
         {
             auto row = inner.removeFromTop (22.0f).toNearestInt();
-            const int w = (row.getWidth() - 8) / 3;
-            for (int i = 0; i < 3; ++i)
+            const int w = (row.getWidth() - 12) / 4;
+            for (int i = 0; i < 4; ++i)
             {
                 l.modeButtons[i] = row.removeFromLeft (w);
                 row.removeFromLeft (4);
@@ -74,7 +76,7 @@ namespace
 
         l.resetButton = inner.removeFromBottom (24.0f).toNearestInt();
         inner.removeFromBottom (8.0f);
-        l.stats = inner.removeFromBottom (44.0f);
+        l.stats = inner.removeFromBottom (66.0f);
         inner.removeFromBottom (8.0f);
         l.bars = inner;
         return l;
@@ -261,7 +263,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addChildComponent (resetLoudnessButton);
 
     {
-        const char* names[] = { "LUFS", "RMS", "True Peak" };
+        const char* names[] = { "LUFS", "RMS", "TP" };
         const int current = juce::jlimit (0, 2, s.loudMode.load());
 
         for (int i = 0; i < 3; ++i)
@@ -289,6 +291,15 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
         }
     }
 
+    loudGraphButton.setClickingTogglesState (true);
+    loudGraphButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1b2129));
+    loudGraphButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3a4656));
+    loudGraphButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.6f));
+    loudGraphButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    loudGraphButton.setToggleState (s.loudGraph.load(), juce::dontSendNotification);
+    loudGraphButton.onClick = [this] { audioProcessor.settings.loudGraph = loudGraphButton.getToggleState(); repaint(); };
+    addChildComponent (loudGraphButton);
+
     updateLoudnessControls();
 
     spectrogramPill.setToggleState (s.showSpectrogram.load(), juce::dontSendNotification);
@@ -310,6 +321,35 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addAndMakeVisible (phasePill);
 
     freezePill.onClick = [this] { frozen = freezePill.getToggleState(); repaint(); };
+
+    spectro3DPill.setToggleState (s.spectro3D.load(), juce::dontSendNotification);
+    spectro3DPill.setButtonText (s.spectro3D.load() ? "View: 3D" : "View: 2D");
+    spectro3DPill.onClick = [this]
+    {
+        const bool on = spectro3DPill.getToggleState();
+        audioProcessor.settings.spectro3D = on;
+        spectro3DPill.setButtonText (on ? "View: 3D" : "View: 2D");
+        hoverActive = false;
+        repaint();
+    };
+    addChildComponent (spectro3DPill);
+
+    spectroZoomBox.addItem ("Full  (20 Hz - 20 kHz)", 1);
+    spectroZoomBox.addItem ("Bass  (20 - 500 Hz)", 2);
+    spectroZoomBox.addItem ("Sub  (20 - 150 Hz)", 3);
+    spectroZoomBox.addItem ("Mids  (150 Hz - 5 kHz)", 4);
+    spectroZoomBox.addItem ("Highs  (2 - 20 kHz)", 5);
+    spectroZoomBox.setSelectedId (juce::jlimit (0, 4, s.spectroZoom.load()) + 1, juce::dontSendNotification);
+    spectroZoomBox.onChange = [this] { audioProcessor.settings.spectroZoom = spectroZoomBox.getSelectedId() - 1; hoverActive = false; repaint(); };
+    addChildComponent (spectroZoomBox);
+
+    scopeTriggerBox.addItem ("Auto (beat grid, else rising 0)", 1);
+    scopeTriggerBox.addItem ("Rising zero crossing", 2);
+    scopeTriggerBox.addItem ("Falling zero crossing", 3);
+    scopeTriggerBox.addItem ("Off (always the latest sound)", 4);
+    scopeTriggerBox.setSelectedId (juce::jlimit (0, 3, s.scopeTrigger.load()) + 1, juce::dontSendNotification);
+    scopeTriggerBox.onChange = [this] { audioProcessor.settings.scopeTrigger = scopeTriggerBox.getSelectedId() - 1; };
+    addChildComponent (scopeTriggerBox);
     addAndMakeVisible (freezePill);
 
     // "Settings" button with gear icon
@@ -749,10 +789,10 @@ void ParallaxEditor::updatePanelVisibility()
 
     show ({ &backgroundBox, &signatureStyleBox, &signatureColourBox, &swatchesSignature }, open && panelPage == 0);
 
-    show ({ &colourMapBox, &swatchesCustom, &floorBox, &sharpnessBox, &boostBox, &fftBox, &speedBox, &rangeBox, &tiltBox },
+    show ({ &spectroZoomBox, &colourMapBox, &swatchesCustom, &floorBox, &sharpnessBox, &boostBox, &fftBox, &speedBox, &rangeBox, &tiltBox },
           open && panelPage == 1);
 
-    show ({ &scopeTimeBox, &scopeFilterBox, &scopeOffsetSlider, &thicknessSlider, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
+    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeOffsetSlider, &thicknessSlider, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
     show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
           open && panelPage == 3);
@@ -807,6 +847,14 @@ void ParallaxEditor::updateGearButtons()
         { &gearPhase, getGoniometerBounds(), s.showPhase.load(), 3 },
         { &gearCorrelation, getCorrelationBounds(), s.showPhase.load(), 3 },
         { &gearLoudness, getLoudnessColumn(), s.showLoudness.load(), 5 } };
+
+    {
+        const auto card = getPlotBounds();
+        const juce::Rectangle<int> pillBounds ((int) card.getRight() - 30 - 76, (int) card.getY() + 6, 70, 22);
+        spectro3DPill.setBounds (pillBounds);
+        spectro3DPill.setVisible (s.showSpectrogram.load() && ! card.isEmpty() && ! (open && panelBounds.intersects (pillBounds)));
+        spectro3DPill.toFront (false);
+    }
 
     for (const auto& item : items)
     {
@@ -998,6 +1046,7 @@ void ParallaxEditor::resized()
         resetLoudnessButton.setBounds (l.resetButton);
         for (int i = 0; i < 3; ++i)
             loudModeButtons[i].setBounds (l.modeButtons[i]);
+        loudGraphButton.setBounds (l.modeButtons[3]);
     }
 
     panelBounds = juce::Rectangle<int> (getWidth() - 290, 38, 280, 700);        // height is trimmed below
@@ -1035,6 +1084,10 @@ void ParallaxEditor::resized()
     // page 1: spectrogram
     {
         auto col = inner;
+
+        label (col, 1, "Zoom (frequency range)");
+        spectroZoomBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
 
         label (col, 1, "Color map");
         colourMapBox.setBounds (col.removeFromTop (24));
@@ -1085,6 +1138,10 @@ void ParallaxEditor::resized()
 
         label (col, 2, "Scope filter");
         scopeFilterBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        label (col, 2, "Trigger (what keeps the picture still)");
+        scopeTriggerBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
         label (col, 2, "Scope offset (beat sync)");
@@ -1366,6 +1423,29 @@ float ParallaxEditor::displayValue (int col, int row, float displayMinDb) const
     return juce::jlimit (0.0f, 1.0f, t);
 }
 
+// frequency range shown by the spectrogram (zoom setting)
+void ParallaxEditor::getZoomRange (float& low, float& high) const
+{
+    const int z = juce::jlimit (0, 4, audioProcessor.settings.spectroZoom.load());
+    low = zoomLow[z];
+    high = zoomHigh[z];
+}
+
+// the part of the stored picture (rows, 0 = highest frequency) that holds the zoomed range
+void ParallaxEditor::getZoomSource (int& top, int& height) const
+{
+    float low, high;
+    getZoomRange (low, high);
+
+    const float span = std::log (maxFreq / minFreq);
+    const float rows = (float) spectrogramRows;
+    const int rowHigh = juce::jlimit (0, spectrogramRows - 16, (int) std::lround (rows * (1.0f - std::log (high / minFreq) / span)));
+    const int rowLow  = juce::jlimit (rowHigh + 16, spectrogramRows, (int) std::lround (rows * (1.0f - std::log (low / minFreq) / span)));
+
+    top = rowHigh;
+    height = rowLow - rowHigh;
+}
+
 // Adds one column (the latest analysis) to the picture. Row 0 is the highest frequency.
 void ParallaxEditor::addSpectrogramColumn()
 {
@@ -1431,7 +1511,8 @@ void ParallaxEditor::updateScope()
     }
 
     const int windowSamples = juce::jlimit (64, maxWindow, (int) std::llround (windowSeconds * fs));
-    const bool beatSynced = (option.milliseconds <= 0.0) && host.valid && host.playing && host.bpm > 1.0;
+    const int triggerMode = juce::jlimit (0, 3, settings.scopeTrigger.load());      // 0 auto, 1 rising, 2 falling, 3 off
+    const bool beatSynced = (triggerMode == 0) && (option.milliseconds <= 0.0) && host.valid && host.playing && host.bpm > 1.0;
     const bool sideActive = proc.isSidechainActive();
 
     int64_t startAbs = nowAbs - windowSamples;      // absolute index of the first sample of the window
@@ -1474,12 +1555,17 @@ void ParallaxEditor::updateScope()
             return sum / (float) n;
         };
 
-        for (int64_t c = nowAbs - windowSamples; c >= nowAbs - 2 * (int64_t) windowSamples && c > 32; --c)
+        const bool falling = (triggerMode == 2);
+
+        for (int64_t c = nowAbs - windowSamples; triggerMode != 3 && c >= nowAbs - 2 * (int64_t) windowSamples && c > 32; --c)
         {
-            if (proc.readScopeSample (triggerChannel, c - 1) < 0.0f
-                && proc.readScopeSample (triggerChannel, c) >= 0.0f
-                && average (c - 16, 16) < 0.0f
-                && average (c, 16) > 0.0f)
+            const float before = proc.readScopeSample (triggerChannel, c - 1);
+            const float at = proc.readScopeSample (triggerChannel, c);
+
+            const bool crossing = falling ? (before > 0.0f && at <= 0.0f && average (c - 16, 16) > 0.0f && average (c, 16) < 0.0f)
+                                          : (before < 0.0f && at >= 0.0f && average (c - 16, 16) < 0.0f && average (c, 16) > 0.0f);
+
+            if (crossing)
             {
                 startAbs = c;
                 break;
@@ -1605,6 +1691,7 @@ void ParallaxEditor::updateScope()
     scopeSynced = beatSynced;
     scopeSideActive = sideActive;
     scopeLabel = option.label;
+    scopeFreeLabel = triggerMode == 1 ? "(free, rising 0)" : (triggerMode == 2 ? "(free, falling 0)" : (triggerMode == 3 ? "(free, no trigger)" : "(free)"));
 }
 
 // Spectrum analyzer: the latest block of sound as a smooth curve (mix of left and right), with an
@@ -1832,7 +1919,7 @@ void ParallaxEditor::timerCallback()
         }
 
         // hover readout: frequency, note, level and how long ago (a few updates per second)
-        if (hoverActive)
+        if (hoverActive && ! settings.spectro3D.load())
         {
             const auto plot = getPlotBounds();
 
@@ -1849,10 +1936,13 @@ void ParallaxEditor::timerCallback()
                     const float v = juce::jlimit (0.0f, 0.9999f, (hoverPos.y - plot.getY()) / plot.getHeight());
                     const int displayCol = (int) (u * (float) spectrogramCols);
                     const int col = (spectrogramWriteCol + displayCol) % spectrogramCols;
-                    const int row = (int) (v * (float) spectrogramRows);
+                    int zoomTop, zoomHeight;
+                    getZoomSource (zoomTop, zoomHeight);
+                    const float rowFraction = ((float) zoomTop + v * (float) zoomHeight) / (float) spectrogramRows;
+                    const int row = juce::jlimit (0, spectrogramRows - 1, (int) (rowFraction * (float) spectrogramRows));
 
                     const float db = spectrogramLevels[(size_t) col * (size_t) spectrogramRows + (size_t) row];
-                    const float freq = minFreq * std::pow (maxFreq / minFreq, 1.0f - v);
+                    const float freq = minFreq * std::pow (maxFreq / minFreq, 1.0f - rowFraction);
                     const float secondsAgo = (float) (spectrogramCols - 1 - displayCol) / (30.0f * columnsPerFrame[speedIndex]);
 
                     readoutLine1 = frequencyText (freq) + "   " + noteName (freq);
@@ -1991,6 +2081,8 @@ void ParallaxEditor::updateLoudnessControls()
 
     for (int i = 0; i < 3; ++i)
         loudModeButtons[i].setVisible (show);
+
+    loudGraphButton.setVisible (show);
 
     juce::ignoreUnused (mode);
 }
@@ -2132,15 +2224,25 @@ void ParallaxEditor::drawSpectrogram (juce::Graphics& g)
         // the picture is a circular buffer: the oldest column sits at the write position
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
 
-        const int partA = spectrogramCols - spectrogramWriteCol;
-        const int destA = (int) std::lround ((double) dest.getWidth() * (double) partA / (double) spectrogramCols);
+        if (s.spectro3D.load())
+        {
+            drawSpectrogram3D (g, plot);
+        }
+        else
+        {
+            int zoomTop, zoomHeight;
+            getZoomSource (zoomTop, zoomHeight);
 
-        g.drawImage (spectrogramImage, dest.getX(), dest.getY(), destA, dest.getHeight(),
-                     spectrogramWriteCol, 0, partA, spectrogramRows);
+            const int partA = spectrogramCols - spectrogramWriteCol;
+            const int destA = (int) std::lround ((double) dest.getWidth() * (double) partA / (double) spectrogramCols);
 
-        if (spectrogramWriteCol > 0)
-            g.drawImage (spectrogramImage, dest.getX() + destA, dest.getY(), dest.getWidth() - destA, dest.getHeight(),
-                         0, 0, spectrogramWriteCol, spectrogramRows);
+            g.drawImage (spectrogramImage, dest.getX(), dest.getY(), destA, dest.getHeight(),
+                         spectrogramWriteCol, zoomTop, partA, zoomHeight);
+
+            if (spectrogramWriteCol > 0)
+                g.drawImage (spectrogramImage, dest.getX() + destA, dest.getY(), dest.getWidth() - destA, dest.getHeight(),
+                             0, zoomTop, spectrogramWriteCol, zoomHeight);
+        }
 
         // soft shading at the top and bottom edges
         g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.35f), 0.0f, plot.getY(),
@@ -2162,31 +2264,49 @@ void ParallaxEditor::drawSpectrogram (juce::Graphics& g)
         g.drawText ("FROZEN", plot.toNearestInt().reduced (10, 6).removeFromTop (14), juce::Justification::centredRight);
     }
 
-    // frequency grid and labels
-    const float freqs[]      = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
-    const char* freqLabels[] = { "20", "50", "100", "200", "500", "1k", "2k", "5k", "10k", "20k" };
+    const bool is3D = s.spectro3D.load();
 
-    g.setFont (11.0f);
-    for (int i = 0; i < 10; ++i)
+    // frequency grid and labels (flat view; the 3D view has its own labels)
+    if (! is3D)
     {
-        const float y = plot.getBottom() - plot.getHeight() * std::log (freqs[i] / minFreq) / std::log (maxFreq / minFreq);
+        float zoomLo, zoomHi;
+        getZoomRange (zoomLo, zoomHi);
 
-        g.setColour (juce::Colours::white.withAlpha (0.10f));
-        g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
-        g.setColour (juce::Colours::white.withAlpha (0.6f));
-        g.drawText (freqLabels[i], juce::Rectangle<int> ((int) plot.getX() - 36, (int) y - 7, 32, 14),
-                    juce::Justification::centredRight);
+        const float freqs[] = { 20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 400, 500, 700, 1000, 1500, 2000, 3000, 4000, 5000, 7000, 10000, 15000, 20000 };
+        float lastLabelY = 1.0e9f;
+
+        g.setFont (11.0f);
+        for (const float f : freqs)
+        {
+            if (f < zoomLo * 0.999f || f > zoomHi * 1.001f)
+                continue;
+
+            const float y = plot.getBottom() - plot.getHeight() * std::log (f / zoomLo) / std::log (zoomHi / zoomLo);
+
+            if (std::abs (lastLabelY - y) < 17.0f)
+                continue;                                      // too close to the previous label
+
+            lastLabelY = y;
+            g.setColour (juce::Colours::white.withAlpha (0.10f));
+            g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
+            g.setColour (juce::Colours::white.withAlpha (0.6f));
+            g.drawText (f >= 1000.0f ? juce::String (f / 1000.0f, f == 1500.0f ? 1 : 0) + "k" : juce::String ((int) f),
+                        juce::Rectangle<int> ((int) plot.getX() - 36, (int) y - 7, 32, 14), juce::Justification::centredRight);
+        }
     }
 
     // time labels
     const float columnsPerSecond = 30.0f * columnsPerFrame[juce::jlimit (0, 2, s.speed.load())];
     const float span = (float) spectrogramCols / columnsPerSecond;
 
-    g.setColour (juce::Colours::white.withAlpha (0.5f));
-    g.drawText ("-" + juce::String ((int) std::lround (span)) + " s",
-                juce::Rectangle<int> ((int) plot.getX(), (int) plot.getBottom() + 3, 60, 14), juce::Justification::centredLeft);
-    g.drawText ("now", juce::Rectangle<int> ((int) plot.getRight() - 60, (int) plot.getBottom() + 3, 60, 14),
-                juce::Justification::centredRight);
+    if (! is3D)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.5f));
+        g.drawText ("-" + juce::String ((int) std::lround (span)) + " s",
+                    juce::Rectangle<int> ((int) plot.getX(), (int) plot.getBottom() + 3, 60, 14), juce::Justification::centredLeft);
+        g.drawText ("now", juce::Rectangle<int> ((int) plot.getRight() - 60, (int) plot.getBottom() + 3, 60, 14),
+                    juce::Justification::centredRight);
+    }
 
     // colour scale on the right
     const float displayMinDb = rangeTable[juce::jlimit (0, 2, s.range.load())];
@@ -2208,7 +2328,7 @@ void ParallaxEditor::drawSpectrogram (juce::Graphics& g)
     g.drawText ("dB", juce::Rectangle<int> ((int) barX + 10, (int) plot.getCentreY() - 6, 26, 12), juce::Justification::centredLeft);
 
     // hover readout: the box follows the mouse
-    if (hoverActive)
+    if (hoverActive && ! is3D)
     {
         g.setColour (juce::Colours::white.withAlpha (0.35f));
         g.drawHorizontalLine ((int) hoverPos.y, plot.getX(), plot.getRight());
@@ -2237,6 +2357,113 @@ void ParallaxEditor::drawSpectrogram (juce::Graphics& g)
     }
 }
 
+// 3D view: the recent past as a stack of spectra in perspective ("waterfall"). The newest spectrum is in
+// front, older ones go back and up. Every slice hides what is behind it.
+void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float> plot)
+{
+    const auto& s = audioProcessor.settings;
+    const float displayMinDb = rangeTable[juce::jlimit (0, 2, s.range.load())];
+
+    int zoomTop, zoomHeight;
+    getZoomSource (zoomTop, zoomHeight);
+
+    float zoomLo, zoomHi;
+    getZoomRange (zoomLo, zoomHi);
+
+    constexpr int slices = 40;
+    constexpr int points = 180;
+    const int step = juce::jmax (1, spectrogramCols / slices);
+
+    const float marginX = 34.0f;
+    const float width = plot.getWidth() - 2.0f * marginX;
+    const float centreX = plot.getCentreX();
+    const float frontY = plot.getBottom() - 26.0f;
+    const float depthY = plot.getHeight() * 0.36f;
+    const float amplitude = plot.getHeight() * 0.46f;
+
+    std::array<float, points> values {};
+
+    for (int i = slices - 1; i >= 0; --i)
+    {
+        const float depth = (float) i / (float) (slices - 1);               // 0 = front, 1 = back
+        const float scale = 1.0f - 0.40f * depth;
+        const float baseY = frontY - depthY * depth;
+        const int col = ((spectrogramWriteCol - 1 - i * step) % spectrogramCols + spectrogramCols) % spectrogramCols;
+
+        float peak = 0.0f;
+
+        for (int j = 0; j < points; ++j)
+        {
+            const int row = zoomTop + zoomHeight - 1 - (int) std::lround ((float) j * (float) (zoomHeight - 1) / (float) (points - 1));
+            values[(size_t) j] = displayValue (col, juce::jlimit (0, spectrogramRows - 1, row), displayMinDb);
+            peak = std::max (peak, values[(size_t) j]);
+        }
+
+        auto xOf = [&] (int j) { return centreX + ((float) j / (float) (points - 1) - 0.5f) * width * scale; };
+        auto yOf = [&] (int j) { return baseY - values[(size_t) j] * amplitude * scale; };
+
+        // body: hides the slices behind
+        juce::Path body;
+        body.startNewSubPath (xOf (0), plot.getBottom());
+
+        for (int j = 0; j < points; ++j)
+            body.lineTo (xOf (j), yOf (j));
+
+        body.lineTo (xOf (points - 1), plot.getBottom());
+        body.closeSubPath();
+
+        g.setColour (juce::Colours::black);
+        g.fillPath (body);
+
+        const auto peakColour = colourLut[(size_t) ((0.15f + 0.85f * peak) * 255.0f + 0.5f)];
+        g.setGradientFill (juce::ColourGradient (peakColour.withAlpha (0.20f * (1.0f - 0.6f * depth)), 0.0f, baseY - peak * amplitude * scale,
+                                                 juce::Colours::transparentBlack, 0.0f, baseY, false));
+        g.fillPath (body);
+
+        // line: colour follows the level
+        const float alpha = 0.45f + 0.55f * (1.0f - depth);
+        const float thickness = 1.0f + 0.7f * (1.0f - depth);
+
+        for (int j = 0; j < points - 1; ++j)
+        {
+            const float t = 0.5f * (values[(size_t) j] + values[(size_t) j + 1]);
+            g.setColour (colourLut[(size_t) ((0.12f + 0.88f * t) * 255.0f + 0.5f)].withAlpha (alpha));
+            g.drawLine (xOf (j), yOf (j), xOf (j + 1), yOf (j + 1), thickness);
+        }
+    }
+
+    // frequency labels under the front slice
+    const float freqs[] = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
+    g.setFont (11.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.6f));
+
+    float lastX = -1.0e9f;
+    for (const float f : freqs)
+    {
+        if (f < zoomLo * 0.999f || f > zoomHi * 1.001f)
+            continue;
+
+        const float x = centreX + (std::log (f / zoomLo) / std::log (zoomHi / zoomLo) - 0.5f) * width;
+
+        if (x - lastX < 34.0f)
+            continue;
+
+        lastX = x;
+        g.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + "k" : juce::String ((int) f),
+                    juce::Rectangle<int> ((int) x - 18, (int) frontY + 6, 36, 14), juce::Justification::centred);
+    }
+
+    // time labels at the right: newest in front, oldest at the back
+    const float columnsPerSecond = 30.0f * columnsPerFrame[juce::jlimit (0, 2, s.speed.load())];
+    const float seconds = (float) (slices - 1) * (float) step / columnsPerSecond;
+
+    g.setFont (10.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.5f));
+    g.drawText ("now", juce::Rectangle<int> ((int) plot.getRight() - 70, (int) frontY - 14, 62, 12), juce::Justification::centredRight);
+    g.drawText ("-" + juce::String ((int) std::lround (seconds)) + " s",
+                juce::Rectangle<int> ((int) plot.getRight() - 70, (int) (frontY - depthY) - 14, 62, 12), juce::Justification::centredRight);
+}
+
 void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 {
     const auto& s = audioProcessor.settings;
@@ -2262,7 +2489,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
     // title
     const int filterIndex = juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load());
-    const juce::String title = "SCOPE   " + scopeLabel + (scopeSynced ? "  (beat sync)" : "  (free)")
+    const juce::String title = "SCOPE   " + scopeLabel + (scopeSynced ? juce::String ("  (beat sync)") : "  " + scopeFreeLabel)
                              + (filterIndex == 0 ? juce::String ("   real signal")
                                                  : "   low-pass " + juce::String ((int) ParallaxProcessor::scopeCutoffs[filterIndex]) + " Hz");
 
@@ -2896,6 +3123,125 @@ void ParallaxEditor::drawLoudness (juce::Graphics& g)
         g.drawText (text, layout.delta.toNearestInt(), juce::Justification::centredLeft);
     }
 
+    const bool graphView = s.loudGraph.load();
+
+    if (graphView)
+    {
+        // history of the last 10 minutes (one point per second, measured in the audio thread)
+        auto area = layout.bars;
+        area.removeFromTop (4.0f);
+        auto timeRow = area.removeFromBottom (16.0f);
+        auto scale = area.removeFromLeft (30.0f);
+        const auto plotArea = area.reduced (2.0f, 0.0f);
+
+        g.setColour (juce::Colours::white.withAlpha (0.04f));
+        g.fillRoundedRectangle (plotArea, 4.0f);
+
+        auto yForLevel = [&] (float level)
+        {
+            return plotArea.getBottom() - plotArea.getHeight() * juce::jlimit (0.0f, 1.0f, (level - lo) / (hi - lo));
+        };
+
+        g.setFont (10.0f);
+        for (float v = std::ceil (lo / 10.0f) * 10.0f; v <= hi + 0.01f; v += 10.0f)
+        {
+            const float y = yForLevel (v);
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.drawHorizontalLine ((int) y, plotArea.getX(), plotArea.getRight());
+            g.setColour (juce::Colours::white.withAlpha (0.5f));
+            g.drawText (juce::String ((int) v), juce::Rectangle<int> (scale.getX(), (int) y - 6, 26, 12), juce::Justification::centredRight);
+        }
+
+        if (hasTarget && targetLufs > lo && targetLufs < hi)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.8f));
+            g.drawLine (plotArea.getX(), yForLevel (targetLufs), plotArea.getRight(), yForLevel (targetLufs), 1.2f);
+        }
+
+        if (mode == 2 && 0.0f > lo && 0.0f <= hi)
+        {
+            g.setColour (juce::Colour (0xffff4d4d).withAlpha (0.7f));
+            g.drawLine (plotArea.getX(), yForLevel (0.0f), plotArea.getRight(), yForLevel (0.0f), 1.0f);
+        }
+
+        const int count = meter.historyCount.load (std::memory_order_acquire);
+        const int head = meter.historyHead.load (std::memory_order_acquire);
+        const int size = LoudnessMeter::historySize;
+
+        if (count >= 2)
+        {
+            const float stepX = plotArea.getWidth() / (float) (size - 1);
+
+            auto valueAt = [&] (const std::array<std::atomic<float>, LoudnessMeter::historySize>& series, int k)   // k = 0 oldest
+            {
+                return series[(size_t) ((head - count + k + size * 2) % size)].load (std::memory_order_relaxed);
+            };
+
+            // thin line: momentary (LUFS mode only)
+            if (mode == 0)
+            {
+                juce::Path thin;
+                bool started = false;
+
+                for (int k = 0; k < count; ++k)
+                {
+                    const float v = valueAt (meter.historyMomentary, k);
+                    const float x = plotArea.getRight() - (float) (count - 1 - k) * stepX;
+
+                    if (v <= -119.0f) { started = false; continue; }
+
+                    if (! started) { thin.startNewSubPath (x, yForLevel (v)); started = true; }
+                    else           { thin.lineTo (x, yForLevel (v)); }
+                }
+
+                g.setColour (juce::Colours::white.withAlpha (0.28f));
+                g.strokePath (thin, juce::PathStrokeType (1.0f));
+            }
+
+            const auto& series = mode == 0 ? meter.historyShort : (mode == 1 ? meter.historyRms : meter.historyTp);
+
+            for (int k = 0; k + 1 < count; ++k)
+            {
+                const float v0 = valueAt (series, k);
+                const float v1 = valueAt (series, k + 1);
+
+                if (v0 <= -119.0f || v1 <= -119.0f)
+                    continue;
+
+                const float x0 = plotArea.getRight() - (float) (count - 1 - k) * stepX;
+                const float x1 = x0 + stepX;
+                const auto c = colourFor (0.5f * (v0 + v1));
+
+                juce::Path fillArea;
+                fillArea.startNewSubPath (x0, plotArea.getBottom());
+                fillArea.lineTo (x0, yForLevel (v0));
+                fillArea.lineTo (x1, yForLevel (v1));
+                fillArea.lineTo (x1, plotArea.getBottom());
+                fillArea.closeSubPath();
+                g.setColour (c.withAlpha (0.14f));
+                g.fillPath (fillArea);
+
+                g.setColour (c);
+                g.drawLine (x0, yForLevel (v0), x1, yForLevel (v1), 1.6f);
+            }
+        }
+        else
+        {
+            g.setFont (11.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.drawText ("play something to see the history", plotArea.toNearestInt(), juce::Justification::centred);
+        }
+
+        g.setFont (9.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        const auto timeArea = timeRow.toNearestInt();
+        g.drawText ("-10 min", timeArea.withTrimmedLeft (30), juce::Justification::centredLeft);
+        g.drawText (mode == 0 ? "short-term (thin line: momentary)" : (mode == 1 ? "RMS 300 ms" : "true peak per second"),
+                    timeArea, juce::Justification::centred);
+        g.drawText ("now", timeArea, juce::Justification::centredRight);
+    }
+    else
+    {
     // meters
     auto bars = layout.bars;
     auto labelRow = bars.removeFromBottom (34.0f);
@@ -3017,10 +3363,13 @@ void ParallaxEditor::drawLoudness (juce::Graphics& g)
         nameAndValue (barS, "RIGHT", shownShort);
     }
 
-    // two lines of numbers at the bottom
+    }
+
+    // three lines of numbers at the bottom
     auto stats = layout.stats.toNearestInt();
     auto rowOne = stats.removeFromTop (22);
-    auto rowTwo = stats;
+    auto rowTwo = stats.removeFromTop (22);
+    auto rowThree = stats;
 
     const float samplePeak = meter.peakHoldDb.load();
     const bool clipped = meter.clipped.load();
@@ -3060,6 +3409,21 @@ void ParallaxEditor::drawLoudness (juce::Graphics& g)
 
     g.setColour (alarmTwo ? juce::Colour (0xffff4d4d) : juce::Colours::white.withAlpha (0.9f));
     g.drawText (textTwo, rowTwo, juce::Justification::centredRight);
+
+    // PLR: peak to loudness ratio (highest true peak minus integrated loudness)
+    {
+        const float highestPeak = meter.tpHold.load();
+        const float integratedNow = meter.integrated.load();
+
+        g.setFont (11.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.5f));
+        g.drawText ("PLR", rowThree, juce::Justification::centredLeft);
+
+        g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        g.drawText ((highestPeak > -119.0f && integratedNow > -119.0f) ? juce::String (highestPeak - integratedNow, 1) + " dB" : juce::String ("--.- dB"),
+                    rowThree, juce::Justification::centredRight);
+    }
 
     if (alarmTwo)
     {

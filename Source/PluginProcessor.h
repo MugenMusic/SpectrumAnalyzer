@@ -159,6 +159,10 @@ public:
         // loudness meters
         std::atomic<int>      loudTarget      { 3 };            // 0 off, 1 -23, 2 -16, 3 -14, 4 -11, 5 -9 LUFS
         std::atomic<int>      loudRange       { 0 };            // 0 = -60...0, 1 = -45...-5, 2 = -36...-6
+        std::atomic<bool>     loudGraph       { false };        // loudness: graph of the last 10 minutes instead of the bars
+        std::atomic<bool>     spectro3D       { false };        // spectrogram: 3D waterfall instead of the flat picture
+        std::atomic<int>      spectroZoom     { 0 };            // 0 full, 1 bass, 2 sub, 3 mids, 4 highs
+        std::atomic<int>      scopeTrigger    { 0 };            // 0 auto, 1 rising zero, 2 falling zero, 3 off
         std::atomic<int>      loudMode        { 0 };            // 0 LUFS, 1 RMS, 2 True Peak
         std::atomic<int>      loudScheme      { 0 };            // 0 classic, 1 neon, 2 sunset, 3 custom
         std::atomic<uint32_t> loudColourLow   { 0xff3aa0ff };   // custom: below the target

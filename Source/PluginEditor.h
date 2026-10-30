@@ -280,6 +280,9 @@ private:
 
     void drawSignature (juce::Graphics& g);
     void drawSpectrogram (juce::Graphics& g);
+    void drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float> plot);
+    void getZoomRange (float& low, float& high) const;
+    void getZoomSource (int& top, int& height) const;
     void drawAnalyzer (juce::Graphics& g);
     void drawLoudness (juce::Graphics& g);
     void drawScope (juce::Graphics& g, juce::Rectangle<float> area);
@@ -328,6 +331,7 @@ private:
     bool scopeSynced = false;
     bool scopeSideActive = false;
     juce::String scopeLabel;
+    juce::String scopeFreeLabel;
 
     // spectrum analyzer: smoothed curve and peak line (dB per point, log-spaced frequencies)
     std::array<float, anaPoints> anaSmoothDb {}, anaPeakDb {};
@@ -362,6 +366,7 @@ private:
     PillToggle analyzerPill    { juce::String ("Analyzer") };
     PillToggle loudnessPill    { juce::String ("Loudness") };
     PillToggle freezePill      { juce::String ("Freeze") };
+    PillToggle spectro3DPill   { juce::String ("View: 2D") };
     bool frozen = false;                                 // spectrogram and scope stand still
 
     // settings panel
@@ -369,8 +374,10 @@ private:
     juce::TextButton tabLook, tabSpectro, tabScope, tabPhase, tabAnalyzer, tabLoudness;
     juce::TextButton resetLoudnessButton { "Reset" };
     juce::TextButton loudModeButtons[3];
+    juce::TextButton loudGraphButton { "Graph" };
     int panelPage = 0;
 
+    juce::ComboBox spectroZoomBox, scopeTriggerBox;
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox,

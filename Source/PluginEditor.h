@@ -7,7 +7,7 @@
 #include <vector>
 
 // Row of colour circles: click one to pick a colour. Colours that are not allowed are crossed out.
-class SwatchRow : public juce::Component
+class SwatchRow : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     static const std::vector<juce::Colour>& palette()
@@ -280,7 +280,6 @@ private:
 
     void drawSignature (juce::Graphics& g);
     void drawSpectrogram (juce::Graphics& g);
-    void drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float> plot);
     void getZoomRange (float& low, float& high) const;
     void getZoomSource (int& top, int& height) const;
     void drawAnalyzer (juce::Graphics& g);
@@ -314,6 +313,7 @@ private:
     std::array<float, maxFftSize * 2> fftData {};
     std::array<float, maxFftSize> bufL {};
     std::array<float, maxFftSize> bufR {};
+    std::array<float, maxFftSize> bufMix {};
     Spectrum levels {};                                  // dB per FFT bin, latest analysis
 
     // spectrogram: a picture used as a circular buffer of columns, plus the dB value of every pixel
@@ -346,7 +346,8 @@ private:
     std::array<double, anaPoints> anaAvgPower {};         // long-term average (power, one value per point)
     std::array<float, anaPoints> anaAvgDb {};
     double anaAvgCount = 0.0;
-    int anaAvgModeShown = -1, anaSlopeShown = -1;
+    int anaAvgModeShown = -1, anaSlopeShown = -1, anaSourceShown = -1;
+    std::array<float, anaPoints> anaSideDb {};            // second curve when mid and side are shown together
     juce::String anaReadout1, anaReadout2;
     float anaLastX = -1.0f;
     int anaTick = 0;
@@ -375,10 +376,10 @@ private:
     PillToggle analyzerPill    { juce::String ("Analyzer") };
     PillToggle loudnessPill    { juce::String ("Loudness") };
     PillToggle freezePill      { juce::String ("Freeze") };
-    PillToggle spectro3DPill   { juce::String ("3D Wavetable") };
     bool frozen = false;                                 // spectrogram and scope stand still
 
     // settings panel
+    juce::TooltipWindow tooltipWindow { this, 600 };
     GearButton settingsButton;
     juce::TextButton presetsButton { "Presets" };
     juce::TextButton tabLook, tabSpectro, tabScope, tabPhase, tabAnalyzer, tabLoudness;
@@ -387,7 +388,7 @@ private:
     juce::TextButton loudGraphButton { "Graph" };
     int panelPage = 0;
 
-    juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox;
+    juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox, anaSourceBox;
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox,

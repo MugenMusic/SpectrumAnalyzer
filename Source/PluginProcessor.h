@@ -164,12 +164,12 @@ public:
         // loudness meters
         std::atomic<int>      loudTarget      { 3 };            // 0 off, 1 -23, 2 -16, 3 -14, 4 -11, 5 -9 LUFS
         std::atomic<int>      loudRange       { 0 };            // 0 = -60...0, 1 = -45...-5, 2 = -36...-6
+        std::atomic<int>      anaSource       { 0 };            // analyzer: 0 mid (L+R), 1 side (L-R), 2 both
         std::atomic<int>      anaSlope        { 0 };            // analyzer slope: 0 flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct, 3 = 6 dB/oct
         std::atomic<int>      anaAverage      { 0 };            // analyzer long-term average: 0 off, 1 whole song, 2 last 30 s
         std::atomic<int>      editorWidth     { 0 };            // size of the window (0 = not saved yet)
         std::atomic<int>      editorHeight    { 0 };
         std::atomic<bool>     loudGraph       { false };        // loudness: graph of the last 10 minutes instead of the bars
-        std::atomic<bool>     spectro3D       { false };        // spectrogram: 3D waterfall instead of the flat picture
         std::atomic<int>      spectroZoom     { 0 };            // 0 full, 1 bass, 2 sub, 3 mids, 4 highs
         std::atomic<int>      scopeTrigger    { 0 };            // 0 auto, 1 rising zero, 2 falling zero, 3 off
         std::atomic<int>      loudMode        { 0 };            // 0 LUFS, 1 RMS, 2 True Peak

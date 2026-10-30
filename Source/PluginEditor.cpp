@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.7";
+    constexpr const char* pluginVersionText = "v0.9.8";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -17,7 +17,7 @@ namespace
     constexpr float zoomLow[]            = { 20.0f, 20.0f, 20.0f, 150.0f, 2000.0f };      // spectrogram zoom presets
     constexpr float zoomHigh[]           = { 20000.0f, 500.0f, 150.0f, 5000.0f, 20000.0f };
     constexpr float columnsPerFrame[]    = { 0.5f, 1.0f, 2.0f };       // spectrogram scroll: slow, medium, fast
-    constexpr float gonioGainDb[]        = { 0.0f, 6.0f, 12.0f, 18.0f };
+    constexpr float gonioGainDb[]        = { 0.0f, 6.0f, 12.0f, 18.0f, 0.0f };      // the last one is "Auto"
     constexpr float boostGamma[]         = { 1.0f, 0.78f, 0.62f };          // < 1 lifts the quiet colours
     constexpr float boostSaturation[]    = { 1.0f, 1.30f, 1.55f };          // richer colours
     constexpr float sharpAmount[]        = { 0.0f, 0.25f, 0.45f, 0.70f };   // edge boost along the frequency axis
@@ -577,7 +577,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     gonioGainBox.addItem ("+6 dB", 2);
     gonioGainBox.addItem ("+12 dB", 3);
     gonioGainBox.addItem ("+18 dB", 4);
-    gonioGainBox.setSelectedId (juce::jlimit (0, 3, s.gonioGain.load()) + 1, juce::dontSendNotification);
+    gonioGainBox.addItem ("Auto (always fills the picture)", 5);
+    gonioGainBox.setSelectedId (juce::jlimit (0, 4, s.gonioGain.load()) + 1, juce::dontSendNotification);
     gonioGainBox.onChange = [this] { audioProcessor.settings.gonioGain = gonioGainBox.getSelectedId() - 1; };
     addChildComponent (gonioGainBox);
 
@@ -910,7 +911,7 @@ void ParallaxEditor::syncControlsFromSettings()
     enforceScopeColours();
 
     gonioStyleBox.setSelectedId (juce::jlimit (0, 1, s.gonioStyle.load()) + 1, quiet);
-    gonioGainBox.setSelectedId (juce::jlimit (0, 3, s.gonioGain.load()) + 1, quiet);
+    gonioGainBox.setSelectedId (juce::jlimit (0, 4, s.gonioGain.load()) + 1, quiet);
     swatchesGonio.setSelectedFromColour (juce::Colour (s.gonioColour.load()));
     corrSpeedBox.setSelectedId (juce::jlimit (0, 2, s.corrSpeed.load()) + 1, quiet);
     corrSchemeBox.setSelectedId (juce::jlimit (0, 3, s.corrScheme.load()) + 1, quiet);
@@ -1586,6 +1587,19 @@ void ParallaxEditor::mouseMove (const juce::MouseEvent& e)
     hoverPos = e.position;
     hoverActive = getPlotBounds().contains (e.position) && ! overPanel;
 
+    // name in the header: the layers follow the mouse when it is near
+    {
+        const float spacing = 14.0f;
+        const juce::Rectangle<float> titleBounds ((float) getWidth() - 116.0f - 54.0f - 8.0f - 8.0f * spacing, 4.0f, 8.0f * spacing, 26.0f);
+        const auto zone = titleBounds.expanded (70.0f, 26.0f);
+
+        if (zone.contains (e.position))
+            titleTarget = { juce::jlimit (-1.0f, 1.0f, (e.position.x - titleBounds.getCentreX()) / (zone.getWidth() * 0.5f)),
+                            juce::jlimit (-1.0f, 1.0f, (e.position.y - titleBounds.getCentreY()) / (zone.getHeight() * 0.5f)) };
+        else
+            titleTarget = { 0.0f, 0.0f };
+    }
+
     const bool wasAnalyzer = hoverAnalyzer;
     hoverAnalyzer = getAnalyzerBounds().contains (e.position) && ! overPanel;
 
@@ -1616,6 +1630,7 @@ void ParallaxEditor::mouseDoubleClick (const juce::MouseEvent& e)
 
 void ParallaxEditor::mouseExit (const juce::MouseEvent&)
 {
+    titleTarget = { 0.0f, 0.0f };
     hoverActive = false;
     hoverAnalyzer = false;
     lastReadoutX = -1.0f;
@@ -2208,46 +2223,82 @@ void ParallaxEditor::updateGoniometer()
         ig.fillAll (gonioBackground);
     }
 
-    const int n = 1536;
+    const int n = 2048;
     audioProcessor.copyLatestSamples (bufL.data(), 0, n);
     audioProcessor.copyLatestSamples (bufR.data(), 1, n);
 
     juce::Graphics ig (gonioImage);
 
-    ig.setColour (gonioBackground.withAlpha (0.22f));      // fade the previous frame
+    ig.setColour (gonioBackground.withAlpha (0.20f));      // fade the previous frame
     ig.fillAll();
 
-    const float gain = std::pow (10.0f, gonioGainDb[juce::jlimit (0, 3, s.gonioGain.load())] / 20.0f);
-    const float centre = (float) gonioSize * 0.5f;
-    const float radius = centre - 6.0f;
-    const bool lines = (s.gonioStyle.load() == 1);
+    // gain: a fixed value, or "Auto": the picture always uses most of the circle (moves slowly, so it does not pump)
+    const int gainIndex = juce::jlimit (0, 4, s.gonioGain.load());
+    float gain;
 
-    ig.setColour (juce::Colour (s.gonioColour.load()).withAlpha (lines ? 0.55f : 0.75f));
+    if (gainIndex < 4)
+    {
+        gain = std::pow (10.0f, gonioGainDb[gainIndex] / 20.0f);
+    }
+    else
+    {
+        float peak = 0.0f;
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = std::abs (bufR[(size_t) i] - bufL[(size_t) i]) * 0.70710678f;
+            const float y = std::abs (bufL[(size_t) i] + bufR[(size_t) i]) * 0.70710678f;
+            peak = std::max (peak, std::max (x, y));
+        }
+
+        const float wanted = peak > 1.0e-4f ? juce::jlimit (1.0f, 60.0f, 0.85f / peak) : gonioAutoGain;
+        gonioAutoGain += (wanted - gonioAutoGain) * (wanted < gonioAutoGain ? 0.35f : 0.04f);     // down fast, up slowly
+        gain = gonioAutoGain;
+    }
+
+    const float centre = (float) gonioSize * 0.5f;
+    const float radius = centre - 8.0f;
+    const bool lines = (s.gonioStyle.load() == 1);
+    const juce::Colour colour (s.gonioColour.load());
 
     float lastX = 0.0f, lastY = 0.0f;
 
-    for (int i = 0; i < n; ++i)
+    auto pointOf = [&] (int i, float& px, float& py)
     {
         const float l = bufL[(size_t) i];
         const float r = bufR[(size_t) i];
+        px = centre + juce::jlimit (-1.2f, 1.2f, (r - l) * 0.70710678f * gain) * radius;
+        py = centre - juce::jlimit (-1.2f, 1.2f, (l + r) * 0.70710678f * gain) * radius;
+    };
 
-        const float x = (r - l) * 0.70710678f * gain;
-        const float y = (l + r) * 0.70710678f * gain;
-
-        const float px = centre + juce::jlimit (-1.2f, 1.2f, x) * radius;
-        const float py = centre - juce::jlimit (-1.2f, 1.2f, y) * radius;
+    // two passes: a soft halo, then a bright core
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const bool halo = (pass == 0);
 
         if (lines)
-        {
-            if (i > 0)
-                ig.drawLine (lastX, lastY, px, py, 1.0f);
-
-            lastX = px;
-            lastY = py;
-        }
+            ig.setColour ((halo ? colour : colour.brighter (0.35f)).withAlpha (halo ? 0.22f : 0.85f));
         else
+            ig.setColour ((halo ? colour : colour.brighter (0.35f)).withAlpha (halo ? 0.28f : 0.95f));
+
+        for (int i = 0; i < n; ++i)
         {
-            ig.fillRect (px - 0.8f, py - 0.8f, 1.6f, 1.6f);
+            float px, py;
+            pointOf (i, px, py);
+
+            if (lines)
+            {
+                if (i > 0)
+                    ig.drawLine (lastX, lastY, px, py, halo ? 3.0f : 1.3f);
+
+                lastX = px;
+                lastY = py;
+            }
+            else
+            {
+                const float size = halo ? 4.2f : 2.1f;
+                ig.fillEllipse (px - size * 0.5f, py - size * 0.5f, size, size);
+            }
         }
     }
 }
@@ -2340,6 +2391,9 @@ void ParallaxEditor::timerCallback()
         }
     }
 
+    // ---- name in the header: smooth movement of the parallax
+    titleParallax += (titleTarget - titleParallax) * 0.22f;
+
     // ---- analyzer
     if (settings.showAnalyzer.load())
         updateAnalyzer();
@@ -2426,7 +2480,7 @@ void ParallaxEditor::timerCallback()
         if (corrShown < corrMinHold)
         {
             corrMinHold = corrShown;
-            corrMinFrames = 90;                                 // hold the lowest value for 3 s
+            corrMinFrames = 12;                                 // hold the lowest value for 0.4 s
         }
         else if (corrMinFrames > 0)
         {
@@ -2434,7 +2488,7 @@ void ParallaxEditor::timerCallback()
         }
         else
         {
-            corrMinHold = std::min (corrShown, corrMinHold + 0.01f);
+            corrMinHold = std::min (corrShown, corrMinHold + 0.07f);     // then it follows the bar quickly
         }
     }
 
@@ -3787,16 +3841,36 @@ void ParallaxEditor::paint (juce::Graphics& g)
 
     drawSignature (g);
 
-    // product name (wide-spaced capitals) and version number, next to the Settings button
+    // product name: bold capitals with depth. The layers behind slide when the mouse moves near the name (parallax)
     {
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.setFont (12.0f);
-
         const char* letters[] = { "P", "A", "R", "A", "L", "L", "A", "X" };
-        const float startX = (float) (getWidth() - 116 - 58 - 8 * 12);
+        const float spacing = 14.0f;
+        const float startX = (float) getWidth() - 116.0f - 54.0f - 8.0f - 8.0f * spacing;
+        const juce::Rectangle<float> titleBounds (startX, 4.0f, 8.0f * spacing, 26.0f);
 
-        for (int i = 0; i < 8; ++i)
-            g.drawText (letters[i], juce::Rectangle<float> (startX + (float) i * 12.0f, 4.0f, 12.0f, 26.0f), juce::Justification::centred);
+        g.setFont (juce::FontOptions (15.0f).withStyle ("Bold"));
+
+        const float px = titleParallax.x, py = titleParallax.y;
+        const float ex = 0.45f - px * 0.9f;                  // direction of the depth (follows the mouse)
+        const float ey = 0.65f - py * 0.8f;
+        constexpr int layers = 7;
+
+        for (int k = layers; k >= 0; --k)
+        {
+            const bool front = (k == 0);
+
+            if (front)
+                g.setGradientFill (makeColourMapGradient (titleBounds, 1.0f));
+            else
+                g.setGradientFill (makeColourMapGradient (titleBounds, 0.55f - 0.065f * (float) k));
+
+            const float offsetX = front ? px * 2.5f : px * 2.5f + ex * (float) k;
+            const float offsetY = front ? py * 2.0f : py * 2.0f + ey * (float) k;
+
+            for (int i = 0; i < 8; ++i)
+                g.drawText (letters[i], juce::Rectangle<float> (startX + (float) i * spacing + offsetX, 4.0f + offsetY, spacing, 26.0f),
+                            juce::Justification::centred);
+        }
 
         g.setColour (juce::Colours::white.withAlpha (0.35f));
         g.setFont (11.0f);

@@ -187,7 +187,7 @@ public:
 
         // goniometer and correlation meter
         std::atomic<int>      gonioStyle      { 0 };            // 0 = dots, 1 = lines
-        std::atomic<int>      gonioGain       { 0 };            // 0..3 = 0, +6, +12, +18 dB
+        std::atomic<int>      gonioGain       { 4 };            // 0..3 = 0, +6, +12, +18 dB
         std::atomic<uint32_t> gonioColour     { 0xff3aa0ff };
         std::atomic<int>      corrSpeed       { 1 };            // 0 = fast, 1 = medium, 2 = slow
         std::atomic<int>      corrScheme      { 0 };            // 0 classic, 1 neon, 2 sunset, 3 custom

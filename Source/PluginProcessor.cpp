@@ -318,7 +318,7 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.scopeColour         = colourOf ("scopeColour", "ff35e0c2");
     settings.scopeColourSide     = colourOf ("scopeColourSide", "ffff9a3c");
     settings.gonioStyle          = xml.getIntAttribute ("gonioStyle", 0);
-    settings.gonioGain           = xml.getIntAttribute ("gonioGain", 0);
+    settings.gonioGain           = xml.getIntAttribute ("gonioGain", 4);
     settings.gonioColour         = colourOf ("gonioColour", "ff3aa0ff");
     settings.corrSpeed           = xml.getIntAttribute ("corrSpeed", 1);
     settings.corrScheme          = xml.getIntAttribute ("corrScheme", 0);

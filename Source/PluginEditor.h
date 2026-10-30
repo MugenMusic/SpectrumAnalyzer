@@ -245,7 +245,7 @@ private:
     static constexpr int spectrogramCols = 1024;       // history kept (columns)
     static constexpr int spectrogramRows = 512;        // frequency resolution of the picture
     static constexpr int anaPoints = 720;              // points of the analyzer curve
-    static constexpr int gonioSize = 320;              // goniometer picture (pixels)
+    static constexpr int gonioSize = 480;              // goniometer picture (pixels)
     using Spectrum = std::array<float, maxBins>;
     static constexpr int scopeMaxPoints = 1 << 16;     // points kept for drawing the scope
     using ScopeBuffer = std::array<float, scopeMaxPoints>;
@@ -361,6 +361,8 @@ private:
     // goniometer and correlation
     juce::Image gonioImage;
     float corrShown = 1.0f;
+    float gonioAutoGain = 1.0f;
+    juce::Point<float> titleParallax, titleTarget;
     float corrMinHold = 1.0f;
     std::array<float, 3> bandShown { { 1.0f, 1.0f, 1.0f } };
     int corrMinFrames = 0;

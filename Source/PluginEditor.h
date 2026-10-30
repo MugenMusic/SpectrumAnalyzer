@@ -297,6 +297,11 @@ private:
     void openSection (int page);
     void closePanel();
     void updateGearButtons();
+    void syncControlsFromSettings();
+    void showPresetMenu();
+    void applyPreset (const juce::XmlElement& xml);
+    void askPresetName();
+    static juce::File presetFolder();
 
     ParallaxProcessor& audioProcessor;
 
@@ -366,11 +371,12 @@ private:
     PillToggle analyzerPill    { juce::String ("Analyzer") };
     PillToggle loudnessPill    { juce::String ("Loudness") };
     PillToggle freezePill      { juce::String ("Freeze") };
-    PillToggle spectro3DPill   { juce::String ("View: 2D") };
+    PillToggle spectro3DPill   { juce::String ("3D Wavetable") };
     bool frozen = false;                                 // spectrogram and scope stand still
 
     // settings panel
     GearButton settingsButton;
+    juce::TextButton presetsButton { "Presets" };
     juce::TextButton tabLook, tabSpectro, tabScope, tabPhase, tabAnalyzer, tabLoudness;
     juce::TextButton resetLoudnessButton { "Reset" };
     juce::TextButton loudModeButtons[3];

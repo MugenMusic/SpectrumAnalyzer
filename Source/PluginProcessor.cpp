@@ -210,7 +210,7 @@ void ParallaxProcessor::copyLatestSamples (float* destination, int channel, int 
                              .load (std::memory_order_relaxed);
 }
 
-void ParallaxProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::XmlElement ParallaxProcessor::createSettingsXml() const
 {
     juce::XmlElement xml ("MugenParallaxSettings");
     xml.setAttribute ("showSpectrogram",      settings.showSpectrogram.load() ? 1 : 0);
@@ -259,7 +259,70 @@ void ParallaxProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("signatureStyle",       settings.signatureStyle.load());
     xml.setAttribute ("signatureColourMode",  settings.signatureColourMode.load());
     xml.setAttribute ("signatureColour",      juce::Colour (settings.signatureColour.load()).toString());
+    return xml;
+}
+
+void ParallaxProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto xml = createSettingsXml();
+    xml.setAttribute ("editorWidth",  settings.editorWidth.load());
+    xml.setAttribute ("editorHeight", settings.editorHeight.load());
     copyXmlToBinary (xml, destData);
+}
+
+void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool includeVisibility)
+{
+    auto colourOf = [&] (const char* name, const char* fallback)
+    {
+        return juce::Colour::fromString (xml.getStringAttribute (name, fallback)).getARGB();
+    };
+
+    if (includeVisibility) settings.showSpectrogram     = xml.getIntAttribute ("showSpectrogram", 1) != 0;
+    if (includeVisibility) settings.showScope           = xml.getIntAttribute ("showScope", 0) != 0;
+    if (includeVisibility) settings.showPhase           = xml.getIntAttribute ("showPhase", 1) != 0;
+    if (includeVisibility) settings.showAnalyzer        = xml.getIntAttribute ("showAnalyzer", 1) != 0;
+    if (includeVisibility) settings.showLoudness        = xml.getIntAttribute ("showLoudness", 1) != 0;
+    settings.anaSmoothing        = xml.getIntAttribute ("anaSmoothing", 2);
+    settings.anaPeak             = xml.getIntAttribute ("anaPeak", 1);
+    settings.anaFill             = xml.getIntAttribute ("anaFill", 1);
+    settings.anaColour           = colourOf ("anaColour", "ff35e0c2");
+    settings.loudTarget          = xml.getIntAttribute ("loudTarget", 3);
+    settings.loudRange           = xml.getIntAttribute ("loudRange", 0);
+    settings.loudMode            = juce::jlimit (0, 2, xml.getIntAttribute ("loudMode", 0));
+    settings.loudGraph           = xml.getIntAttribute ("loudGraph", 0) != 0;
+    settings.spectro3D           = xml.getIntAttribute ("spectro3D", 0) != 0;
+    settings.spectroZoom         = juce::jlimit (0, 4, xml.getIntAttribute ("spectroZoom", 0));
+    settings.scopeTrigger        = juce::jlimit (0, 3, xml.getIntAttribute ("scopeTrigger", 0));
+    settings.loudScheme          = xml.getIntAttribute ("loudScheme", 0);
+    settings.loudColourLow       = colourOf ("loudColourLow", "ff3aa0ff");
+    settings.loudColourTarget    = colourOf ("loudColourTarget", "ff3ddc84");
+    settings.loudColourOver      = colourOf ("loudColourOver", "ffff4d4d");
+    settings.colourMap           = xml.getIntAttribute ("colourMap", 0);
+    settings.customColour        = colourOf ("customColour", "ff35e0c2");
+    settings.background          = xml.getIntAttribute ("background", 1);
+    settings.lineThickness       = (float) xml.getDoubleAttribute ("lineThickness", 1.6);
+    settings.floorStyle          = xml.getIntAttribute ("floorStyle", 1);
+    settings.sharpness           = xml.getIntAttribute ("sharpness", 2);
+    settings.colourBoost         = xml.getIntAttribute ("colourBoost", 1);
+    settings.fftSizeIndex        = xml.getIntAttribute ("fftSizeIndex", 1);
+    settings.speed               = xml.getIntAttribute ("speed", 1);
+    settings.range               = xml.getIntAttribute ("range", 1);
+    settings.tilt                = xml.getIntAttribute ("tilt", 1);
+    settings.scopeTime           = xml.getIntAttribute ("scopeTime", 10);
+    settings.scopeFilter         = xml.getIntAttribute ("scopeFilter", 0);
+    settings.scopeOffsetMs       = (float) xml.getDoubleAttribute ("scopeOffsetMs", 0.0);
+    settings.scopeColour         = colourOf ("scopeColour", "ff35e0c2");
+    settings.scopeColourSide     = colourOf ("scopeColourSide", "ffff9a3c");
+    settings.gonioStyle          = xml.getIntAttribute ("gonioStyle", 0);
+    settings.gonioGain           = xml.getIntAttribute ("gonioGain", 0);
+    settings.gonioColour         = colourOf ("gonioColour", "ff3aa0ff");
+    settings.corrSpeed           = xml.getIntAttribute ("corrSpeed", 1);
+    settings.corrScheme          = xml.getIntAttribute ("corrScheme", 0);
+    settings.corrColourNeg       = colourOf ("corrColourNeg", "ffff4fb8");
+    settings.corrColourPos       = colourOf ("corrColourPos", "ff35e0c2");
+    settings.signatureStyle      = xml.getIntAttribute ("signatureStyle", 0);
+    settings.signatureColourMode = xml.getIntAttribute ("signatureColourMode", 0);
+    settings.signatureColour     = colourOf ("signatureColour", "ff35e0c2");
 }
 
 void ParallaxProcessor::setStateInformation (const void* data, int sizeInBytes)
@@ -268,57 +331,9 @@ void ParallaxProcessor::setStateInformation (const void* data, int sizeInBytes)
     {
         if (xml->hasTagName ("MugenParallaxSettings"))
         {
-            auto colourOf = [&] (const char* name, const char* fallback)
-            {
-                return juce::Colour::fromString (xml->getStringAttribute (name, fallback)).getARGB();
-            };
-
-            settings.showSpectrogram     = xml->getIntAttribute ("showSpectrogram", 1) != 0;
-            settings.showScope           = xml->getIntAttribute ("showScope", 0) != 0;
-            settings.showPhase           = xml->getIntAttribute ("showPhase", 1) != 0;
-            settings.showAnalyzer        = xml->getIntAttribute ("showAnalyzer", 1) != 0;
-            settings.showLoudness        = xml->getIntAttribute ("showLoudness", 1) != 0;
-            settings.anaSmoothing        = xml->getIntAttribute ("anaSmoothing", 2);
-            settings.anaPeak             = xml->getIntAttribute ("anaPeak", 1);
-            settings.anaFill             = xml->getIntAttribute ("anaFill", 1);
-            settings.anaColour           = colourOf ("anaColour", "ff35e0c2");
-            settings.loudTarget          = xml->getIntAttribute ("loudTarget", 3);
-            settings.loudRange           = xml->getIntAttribute ("loudRange", 0);
-            settings.loudMode            = juce::jlimit (0, 2, xml->getIntAttribute ("loudMode", 0));
-            settings.loudGraph           = xml->getIntAttribute ("loudGraph", 0) != 0;
-            settings.spectro3D           = xml->getIntAttribute ("spectro3D", 0) != 0;
-            settings.spectroZoom         = juce::jlimit (0, 4, xml->getIntAttribute ("spectroZoom", 0));
-            settings.scopeTrigger        = juce::jlimit (0, 3, xml->getIntAttribute ("scopeTrigger", 0));
-            settings.loudScheme          = xml->getIntAttribute ("loudScheme", 0);
-            settings.loudColourLow       = colourOf ("loudColourLow", "ff3aa0ff");
-            settings.loudColourTarget    = colourOf ("loudColourTarget", "ff3ddc84");
-            settings.loudColourOver      = colourOf ("loudColourOver", "ffff4d4d");
-            settings.colourMap           = xml->getIntAttribute ("colourMap", 0);
-            settings.customColour        = colourOf ("customColour", "ff35e0c2");
-            settings.background          = xml->getIntAttribute ("background", 1);
-            settings.lineThickness       = (float) xml->getDoubleAttribute ("lineThickness", 1.6);
-            settings.floorStyle          = xml->getIntAttribute ("floorStyle", 1);
-            settings.sharpness           = xml->getIntAttribute ("sharpness", 2);
-            settings.colourBoost         = xml->getIntAttribute ("colourBoost", 1);
-            settings.fftSizeIndex        = xml->getIntAttribute ("fftSizeIndex", 1);
-            settings.speed               = xml->getIntAttribute ("speed", 1);
-            settings.range               = xml->getIntAttribute ("range", 1);
-            settings.tilt                = xml->getIntAttribute ("tilt", 1);
-            settings.scopeTime           = xml->getIntAttribute ("scopeTime", 10);
-            settings.scopeFilter         = xml->getIntAttribute ("scopeFilter", 0);
-            settings.scopeOffsetMs       = (float) xml->getDoubleAttribute ("scopeOffsetMs", 0.0);
-            settings.scopeColour         = colourOf ("scopeColour", "ff35e0c2");
-            settings.scopeColourSide     = colourOf ("scopeColourSide", "ffff9a3c");
-            settings.gonioStyle          = xml->getIntAttribute ("gonioStyle", 0);
-            settings.gonioGain           = xml->getIntAttribute ("gonioGain", 0);
-            settings.gonioColour         = colourOf ("gonioColour", "ff3aa0ff");
-            settings.corrSpeed           = xml->getIntAttribute ("corrSpeed", 1);
-            settings.corrScheme          = xml->getIntAttribute ("corrScheme", 0);
-            settings.corrColourNeg       = colourOf ("corrColourNeg", "ffff4fb8");
-            settings.corrColourPos       = colourOf ("corrColourPos", "ff35e0c2");
-            settings.signatureStyle      = xml->getIntAttribute ("signatureStyle", 0);
-            settings.signatureColourMode = xml->getIntAttribute ("signatureColourMode", 0);
-            settings.signatureColour     = colourOf ("signatureColour", "ff35e0c2");
+            applySettingsXml (*xml, true);
+            settings.editorWidth  = xml->getIntAttribute ("editorWidth", 0);
+            settings.editorHeight = xml->getIntAttribute ("editorHeight", 0);
         }
     }
 }

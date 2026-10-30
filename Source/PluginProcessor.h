@@ -91,6 +91,11 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // all the settings as XML (used by the project state and by the presets) and the way back.
+    // includeVisibility: also the on/off state of the sections (a preset leaves the sections as they are)
+    juce::XmlElement createSettingsXml() const;
+    void applySettingsXml (const juce::XmlElement& xml, bool includeVisibility);
+
     // Copies `count` samples of a channel (0 = left, 1 = right), oldest first, ending `offset`
     // samples before the most recent one (count + offset must not exceed maxFftSize)
     void copyLatestSamples (float* destination, int channel, int count, int offset = 0) const;
@@ -159,6 +164,8 @@ public:
         // loudness meters
         std::atomic<int>      loudTarget      { 3 };            // 0 off, 1 -23, 2 -16, 3 -14, 4 -11, 5 -9 LUFS
         std::atomic<int>      loudRange       { 0 };            // 0 = -60...0, 1 = -45...-5, 2 = -36...-6
+        std::atomic<int>      editorWidth     { 0 };            // size of the window (0 = not saved yet)
+        std::atomic<int>      editorHeight    { 0 };
         std::atomic<bool>     loudGraph       { false };        // loudness: graph of the last 10 minutes instead of the bars
         std::atomic<bool>     spectro3D       { false };        // spectrogram: 3D waterfall instead of the flat picture
         std::atomic<int>      spectroZoom     { 0 };            // 0 full, 1 bass, 2 sub, 3 mids, 4 highs

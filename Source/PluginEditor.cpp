@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.4";
+    constexpr const char* pluginVersionText = "v0.9.5";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -323,12 +323,12 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     freezePill.onClick = [this] { frozen = freezePill.getToggleState(); repaint(); };
 
     spectro3DPill.setToggleState (s.spectro3D.load(), juce::dontSendNotification);
-    spectro3DPill.setButtonText (s.spectro3D.load() ? "View: 3D" : "View: 2D");
+    spectro3DPill.setButtonText (s.spectro3D.load() ? "3D Wavetable  ON" : "3D Wavetable");
     spectro3DPill.onClick = [this]
     {
         const bool on = spectro3DPill.getToggleState();
         audioProcessor.settings.spectro3D = on;
-        spectro3DPill.setButtonText (on ? "View: 3D" : "View: 2D");
+        spectro3DPill.setButtonText (on ? "3D Wavetable  ON" : "3D Wavetable");
         hoverActive = false;
         repaint();
     };
@@ -351,6 +351,11 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeTriggerBox.onChange = [this] { audioProcessor.settings.scopeTrigger = scopeTriggerBox.getSelectedId() - 1; };
     addChildComponent (scopeTriggerBox);
     addAndMakeVisible (freezePill);
+
+    presetsButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
+    presetsButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.9f));
+    presetsButton.onClick = [this] { showPresetMenu(); };
+    addAndMakeVisible (presetsButton);
 
     // "Settings" button with gear icon
     settingsButton.setClickingTogglesState (false);
@@ -711,8 +716,14 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     updatePanelVisibility();
 
     setResizable (true, true);
-    setResizeLimits (960, 600, 2200, 1300);
-    setSize (1200, 680);
+    setResizeLimits (1000, 600, 2200, 1300);
+
+    {
+        const int savedWidth = s.editorWidth.load();
+        const int savedHeight = s.editorHeight.load();
+        setSize (savedWidth >= 1000 ? juce::jmin (savedWidth, 2200) : 1200,
+                 savedHeight >= 600 ? juce::jmin (savedHeight, 1300) : 680);
+    }
 
     startTimerHz (30);   // refresh 30 times per second
 }
@@ -769,6 +780,208 @@ void ParallaxEditor::enforceScopeColours()
     swatchesScopeB.setDisabledColours ({ input });
     swatchesScopeA.setSelectedFromColour (input);
     swatchesScopeB.setSelectedFromColour (side);
+}
+
+// puts every control in line with the settings again (after a preset was loaded)
+void ParallaxEditor::syncControlsFromSettings()
+{
+    const auto& s = audioProcessor.settings;
+    const auto quiet = juce::dontSendNotification;
+
+    const int mode = juce::jlimit (0, 2, s.loudMode.load());
+    for (int i = 0; i < 3; ++i)
+        loudModeButtons[i].setToggleState (i == mode, quiet);
+
+    loudGraphButton.setToggleState (s.loudGraph.load(), quiet);
+    spectro3DPill.setToggleState (s.spectro3D.load(), quiet);
+    spectroZoomBox.setSelectedId (juce::jlimit (0, 4, s.spectroZoom.load()) + 1, quiet);
+    scopeTriggerBox.setSelectedId (juce::jlimit (0, 3, s.scopeTrigger.load()) + 1, quiet);
+
+    colourMapBox.setSelectedId (juce::jlimit (0, 8, s.colourMap.load()) + 1, quiet);
+    swatchesCustom.setSelectedFromColour (juce::Colour (s.customColour.load()));
+    backgroundBox.setSelectedId (juce::jlimit (0, 3, s.background.load()) + 1, quiet);
+    thicknessSlider.setValue ((double) s.lineThickness.load(), quiet);
+    thicknessSliderB.setValue ((double) s.lineThickness.load(), quiet);
+    signatureStyleBox.setSelectedId (juce::jlimit (0, 2, s.signatureStyle.load()) + 1, quiet);
+    signatureColourBox.setSelectedId (juce::jlimit (0, 2, s.signatureColourMode.load()) + 1, quiet);
+    swatchesSignature.setSelectedFromColour (juce::Colour (s.signatureColour.load()));
+
+    floorBox.setSelectedId (s.floorStyle.load() != 0 ? 1 : 2, quiet);
+    sharpnessBox.setSelectedId (juce::jlimit (0, 3, s.sharpness.load()) + 1, quiet);
+    boostBox.setSelectedId (juce::jlimit (0, 2, s.colourBoost.load()) + 1, quiet);
+    fftBox.setSelectedId (juce::jlimit (0, 3, s.fftSizeIndex.load()) + 1, quiet);
+    speedBox.setSelectedId (juce::jlimit (0, 2, s.speed.load()) + 1, quiet);
+    rangeBox.setSelectedId (juce::jlimit (0, 2, s.range.load()) + 1, quiet);
+    tiltBox.setSelectedId (juce::jlimit (0, 2, s.tilt.load()) + 1, quiet);
+
+    scopeTimeBox.setSelectedId (juce::jlimit (0, numScopeOptions - 1, s.scopeTime.load()) + 1, quiet);
+    scopeFilterBox.setSelectedId (juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load()) + 1, quiet);
+    scopeOffsetSlider.setValue ((double) s.scopeOffsetMs.load(), quiet);
+    enforceScopeColours();
+
+    gonioStyleBox.setSelectedId (juce::jlimit (0, 1, s.gonioStyle.load()) + 1, quiet);
+    gonioGainBox.setSelectedId (juce::jlimit (0, 3, s.gonioGain.load()) + 1, quiet);
+    swatchesGonio.setSelectedFromColour (juce::Colour (s.gonioColour.load()));
+    corrSpeedBox.setSelectedId (juce::jlimit (0, 2, s.corrSpeed.load()) + 1, quiet);
+    corrSchemeBox.setSelectedId (juce::jlimit (0, 3, s.corrScheme.load()) + 1, quiet);
+    swatchesCorrNeg.setSelectedFromColour (juce::Colour (s.corrColourNeg.load()));
+    swatchesCorrPos.setSelectedFromColour (juce::Colour (s.corrColourPos.load()));
+
+    anaSmoothBox.setSelectedId (juce::jlimit (0, 3, s.anaSmoothing.load()) + 1, quiet);
+    anaPeakBox.setSelectedId (juce::jlimit (0, 2, s.anaPeak.load()) + 1, quiet);
+    anaFillBox.setSelectedId (s.anaFill.load() != 0 ? 1 : 2, quiet);
+    swatchesAna.setSelectedFromColour (juce::Colour (s.anaColour.load()));
+
+    loudTargetBox.setSelectedId (juce::jlimit (0, 5, s.loudTarget.load()) + 1, quiet);
+    loudRangeBox.setSelectedId (juce::jlimit (0, 2, s.loudRange.load()) + 1, quiet);
+    loudSchemeBox.setSelectedId (juce::jlimit (0, 3, s.loudScheme.load()) + 1, quiet);
+    swatchesLoudLow.setSelectedFromColour (juce::Colour (s.loudColourLow.load()));
+    swatchesLoudTarget.setSelectedFromColour (juce::Colour (s.loudColourTarget.load()));
+    swatchesLoudOver.setSelectedFromColour (juce::Colour (s.loudColourOver.load()));
+
+    spectro3DPill.setButtonText (s.spectro3D.load() ? "3D Wavetable  ON" : "3D Wavetable");
+    maxMomentary = -120.0f;
+    repaint();
+}
+
+// ---------------------------------------------------------------- presets
+
+namespace
+{
+    struct FactoryPreset { const char* name; std::initializer_list<std::pair<const char*, const char*>> values; };
+
+    // a preset only lists what is different from the default look; everything else goes back to the default
+    const std::initializer_list<FactoryPreset> factoryPresets =
+    {
+        { "Default", {} },
+        { "Neon Night", { { "colourMap", "3" }, { "background", "2" }, { "anaColour", "ff3ad0ff" }, { "scopeColour", "ff3ad0ff" },
+                          { "scopeColourSide", "ffff4fb8" }, { "gonioColour", "ff3ad0ff" }, { "corrScheme", "1" }, { "loudScheme", "1" } } },
+        { "Sunset", { { "colourMap", "1" }, { "background", "3" }, { "anaColour", "ffff9a3c" }, { "scopeColour", "ffff9a3c" },
+                      { "scopeColourSide", "ff8a5cff" }, { "gonioColour", "ffff9a3c" }, { "corrScheme", "2" }, { "loudScheme", "2" } } },
+        { "Clean Mono", { { "colourMap", "7" }, { "background", "1" }, { "anaColour", "ffffffff" }, { "scopeColour", "ffe8e8e8" },
+                          { "scopeColourSide", "ff8a8a8a" }, { "gonioColour", "ffffffff" }, { "corrScheme", "3" },
+                          { "corrColourNeg", "ff9a9a9a" }, { "corrColourPos", "ffffffff" }, { "loudScheme", "3" },
+                          { "loudColourLow", "ff6a6a6a" }, { "loudColourTarget", "ffffffff" }, { "loudColourOver", "ffff4d4d" },
+                          { "signatureColourMode", "1" } } },
+        { "Mastering", { { "fftSizeIndex", "2" }, { "anaSmoothing", "2" }, { "range", "1" }, { "speed", "0" },
+                         { "loudTarget", "3" }, { "loudRange", "1" } } },
+        { "Kick and Bass", { { "fftSizeIndex", "3" }, { "anaSmoothing", "1" }, { "spectroZoom", "1" }, { "scopeTime", "8" }, { "speed", "1" } } }
+    };
+}
+
+juce::File ParallaxEditor::presetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("Mugen").getChildFile ("Mugen Parallax").getChildFile ("Presets");
+}
+
+void ParallaxEditor::applyPreset (const juce::XmlElement& xml)
+{
+    audioProcessor.applySettingsXml (xml, false);        // the sections that are on or off stay as they are
+    syncControlsFromSettings();
+}
+
+void ParallaxEditor::askPresetName()
+{
+    auto* window = new juce::AlertWindow ("Save preset", "Name of the preset:", juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("name", "My preset");
+    window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<ParallaxEditor> safeThis (this);
+
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safeThis, window] (int result)
+    {
+        if (result != 1 || safeThis == nullptr)
+            return;
+
+        const auto name = window->getTextEditorContents ("name").trim();
+
+        if (name.isEmpty())
+            return;
+
+        const auto folder = presetFolder();
+        folder.createDirectory();
+
+        auto xml = safeThis->audioProcessor.createSettingsXml();
+        xml.setAttribute ("presetName", name);
+        xml.writeTo (folder.getChildFile (juce::File::createLegalFileName (name) + ".xml"));
+    }), true);
+}
+
+void ParallaxEditor::showPresetMenu()
+{
+    juce::PopupMenu menu;
+
+    menu.addSectionHeader ("Factory presets");
+    int id = 1;
+    for (const auto& preset : factoryPresets)
+        menu.addItem (id++, preset.name);
+
+    juce::Array<juce::File> userFiles;
+    presetFolder().findChildFiles (userFiles, juce::File::findFiles, false, "*.xml");
+    userFiles.sort();
+
+    if (userFiles.size() > 0)
+    {
+        menu.addSeparator();
+        menu.addSectionHeader ("My presets");
+
+        for (int i = 0; i < userFiles.size(); ++i)
+            menu.addItem (1000 + i, userFiles[i].getFileNameWithoutExtension());
+    }
+
+    menu.addSeparator();
+    menu.addItem (3000, "Save current settings as a preset...");
+
+    if (userFiles.size() > 0)
+    {
+        juce::PopupMenu removeMenu;
+        for (int i = 0; i < userFiles.size(); ++i)
+            removeMenu.addItem (2000 + i, userFiles[i].getFileNameWithoutExtension());
+
+        menu.addSubMenu ("Delete a preset", removeMenu);
+    }
+
+    juce::Component::SafePointer<ParallaxEditor> safeThis (this);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetsButton),
+                        [safeThis, userFiles] (int choice)
+    {
+        if (safeThis == nullptr || choice == 0)
+            return;
+
+        if (choice >= 1 && choice < 1000)
+        {
+            int index = 1;
+            for (const auto& preset : factoryPresets)
+            {
+                if (index++ == choice)
+                {
+                    juce::XmlElement xml ("MugenParallaxSettings");
+                    for (const auto& pair : preset.values)
+                        xml.setAttribute (pair.first, pair.second);
+
+                    safeThis->applyPreset (xml);
+                    break;
+                }
+            }
+        }
+        else if (choice >= 1000 && choice < 2000)
+        {
+            if (auto xml = juce::XmlDocument::parse (userFiles[choice - 1000]))
+                if (xml->hasTagName ("MugenParallaxSettings"))
+                    safeThis->applyPreset (*xml);
+        }
+        else if (choice >= 2000 && choice < 3000)
+        {
+            userFiles[choice - 2000].deleteFile();
+        }
+        else if (choice == 3000)
+        {
+            safeThis->askPresetName();
+        }
+    });
 }
 
 // Shows the controls of the current page of the settings panel (or hides everything)
@@ -850,7 +1063,7 @@ void ParallaxEditor::updateGearButtons()
 
     {
         const auto card = getPlotBounds();
-        const juce::Rectangle<int> pillBounds ((int) card.getRight() - 30 - 76, (int) card.getY() + 6, 70, 22);
+        const juce::Rectangle<int> pillBounds ((int) card.getRight() - 30 - 126, (int) card.getY() + 6, 120, 22);
         spectro3DPill.setBounds (pillBounds);
         spectro3DPill.setVisible (s.showSpectrogram.load() && ! card.isEmpty() && ! (open && panelBounds.intersects (pillBounds)));
         spectro3DPill.toFront (false);
@@ -1032,6 +1245,14 @@ juce::Rectangle<float> ParallaxEditor::getCorrelationBounds() const
 
 void ParallaxEditor::resized()
 {
+    if (getWidth() >= 1000 && getHeight() >= 600)                     // remember the size of the window
+    {
+        audioProcessor.settings.editorWidth = getWidth();
+        audioProcessor.settings.editorHeight = getHeight();
+    }
+
+    presetsButton.setBounds (640, 6, 62, 22);
+
     settingsButton.setBounds (getWidth() - 116, 4, 106, 26);
 
     analyzerPill.setBounds (196, 6, 78, 22);
@@ -2370,24 +2591,27 @@ void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float
     float zoomLo, zoomHi;
     getZoomRange (zoomLo, zoomHi);
 
-    constexpr int slices = 40;
-    constexpr int points = 180;
+    constexpr int slices = 34;
+    constexpr int points = 240;
     const int step = juce::jmax (1, spectrogramCols / slices);
 
-    const float marginX = 34.0f;
-    const float width = plot.getWidth() - 2.0f * marginX;
-    const float centreX = plot.getCentreX();
-    const float frontY = plot.getBottom() - 26.0f;
-    const float depthY = plot.getHeight() * 0.36f;
-    const float amplitude = plot.getHeight() * 0.46f;
+    // view from slightly above and to the right, like a wavetable editor: older slices go back, up and to the right
+    const float marginX = 40.0f;
+    const float width = plot.getWidth() * 0.78f - marginX;
+    const float frontX = plot.getX() + marginX + 6.0f;
+    const float frontY = plot.getBottom() - 30.0f;
+    const float depthY = plot.getHeight() * 0.30f;
+    const float depthX = plot.getWidth() * 0.16f;
+    const float amplitude = plot.getHeight() * 0.50f;
 
     std::array<float, points> values {};
 
     for (int i = slices - 1; i >= 0; --i)
     {
         const float depth = (float) i / (float) (slices - 1);               // 0 = front, 1 = back
-        const float scale = 1.0f - 0.40f * depth;
+        const float scale = 1.0f - 0.28f * depth;
         const float baseY = frontY - depthY * depth;
+        const float leftX = frontX + depthX * depth;
         const int col = ((spectrogramWriteCol - 1 - i * step) % spectrogramCols + spectrogramCols) % spectrogramCols;
 
         float peak = 0.0f;
@@ -2399,36 +2623,47 @@ void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float
             peak = std::max (peak, values[(size_t) j]);
         }
 
-        auto xOf = [&] (int j) { return centreX + ((float) j / (float) (points - 1) - 0.5f) * width * scale; };
+        // light smoothing along the frequency axis, so the line looks like a drawn curve and not like pixels
+        for (int pass = 0; pass < 2; ++pass)
+            for (int j = 1; j < points - 1; ++j)
+                values[(size_t) j] = 0.25f * values[(size_t) j - 1] + 0.5f * values[(size_t) j] + 0.25f * values[(size_t) j + 1];
+
+        auto xOf = [&] (int j) { return leftX + ((float) j / (float) (points - 1)) * width * scale; };
         auto yOf = [&] (int j) { return baseY - values[(size_t) j] * amplitude * scale; };
 
         // body: hides the slices behind
         juce::Path body;
-        body.startNewSubPath (xOf (0), plot.getBottom());
+        body.startNewSubPath (xOf (0), baseY + 3.0f);
 
         for (int j = 0; j < points; ++j)
             body.lineTo (xOf (j), yOf (j));
 
-        body.lineTo (xOf (points - 1), plot.getBottom());
+        body.lineTo (xOf (points - 1), baseY + 3.0f);
         body.closeSubPath();
 
         g.setColour (juce::Colours::black);
         g.fillPath (body);
 
         const auto peakColour = colourLut[(size_t) ((0.15f + 0.85f * peak) * 255.0f + 0.5f)];
-        g.setGradientFill (juce::ColourGradient (peakColour.withAlpha (0.20f * (1.0f - 0.6f * depth)), 0.0f, baseY - peak * amplitude * scale,
+        g.setGradientFill (juce::ColourGradient (peakColour.withAlpha (0.30f * (1.0f - 0.55f * depth)), 0.0f, baseY - peak * amplitude * scale,
                                                  juce::Colours::transparentBlack, 0.0f, baseY, false));
         g.fillPath (body);
 
-        // line: colour follows the level
-        const float alpha = 0.45f + 0.55f * (1.0f - depth);
-        const float thickness = 1.0f + 0.7f * (1.0f - depth);
+        // line: colour follows the level, the nearest slices are thicker and brighter
+        const float alpha = 0.40f + 0.60f * (1.0f - depth);
+        const float thickness = 1.0f + 1.0f * (1.0f - depth) * (1.0f - depth) + (i == 0 ? 0.8f : 0.0f);
 
         for (int j = 0; j < points - 1; ++j)
         {
             const float t = 0.5f * (values[(size_t) j] + values[(size_t) j + 1]);
             g.setColour (colourLut[(size_t) ((0.12f + 0.88f * t) * 255.0f + 0.5f)].withAlpha (alpha));
             g.drawLine (xOf (j), yOf (j), xOf (j + 1), yOf (j + 1), thickness);
+        }
+
+        if (i == 0)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.10f));
+            g.drawLine (xOf (0), baseY + 1.0f, xOf (points - 1), baseY + 1.0f, 1.0f);       // floor line of the front slice
         }
     }
 
@@ -2443,7 +2678,7 @@ void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float
         if (f < zoomLo * 0.999f || f > zoomHi * 1.001f)
             continue;
 
-        const float x = centreX + (std::log (f / zoomLo) / std::log (zoomHi / zoomLo) - 0.5f) * width;
+        const float x = frontX + (std::log (f / zoomLo) / std::log (zoomHi / zoomLo)) * width;
 
         if (x - lastX < 34.0f)
             continue;
@@ -2459,9 +2694,9 @@ void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float
 
     g.setFont (10.0f);
     g.setColour (juce::Colours::white.withAlpha (0.5f));
-    g.drawText ("now", juce::Rectangle<int> ((int) plot.getRight() - 70, (int) frontY - 14, 62, 12), juce::Justification::centredRight);
+    g.drawText ("now", juce::Rectangle<int> ((int) (frontX + width) + 8, (int) frontY - 12, 50, 12), juce::Justification::centredLeft);
     g.drawText ("-" + juce::String ((int) std::lround (seconds)) + " s",
-                juce::Rectangle<int> ((int) plot.getRight() - 70, (int) (frontY - depthY) - 14, 62, 12), juce::Justification::centredRight);
+                juce::Rectangle<int> ((int) (frontX + width + depthX) + 8, (int) (frontY - depthY) - 12, 50, 12), juce::Justification::centredLeft);
 }
 
 void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)

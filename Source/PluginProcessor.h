@@ -164,6 +164,8 @@ public:
         // loudness meters
         std::atomic<int>      loudTarget      { 3 };            // 0 off, 1 -23, 2 -16, 3 -14, 4 -11, 5 -9 LUFS
         std::atomic<int>      loudRange       { 0 };            // 0 = -60...0, 1 = -45...-5, 2 = -36...-6
+        std::atomic<int>      anaSlope        { 0 };            // analyzer slope: 0 flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct, 3 = 6 dB/oct
+        std::atomic<int>      anaAverage      { 0 };            // analyzer long-term average: 0 off, 1 whole song, 2 last 30 s
         std::atomic<int>      editorWidth     { 0 };            // size of the window (0 = not saved yet)
         std::atomic<int>      editorHeight    { 0 };
         std::atomic<bool>     loudGraph       { false };        // loudness: graph of the last 10 minutes instead of the bars

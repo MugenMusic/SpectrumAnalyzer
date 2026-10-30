@@ -225,6 +225,8 @@ juce::XmlElement ParallaxProcessor::createSettingsXml() const
     xml.setAttribute ("loudTarget",           settings.loudTarget.load());
     xml.setAttribute ("loudRange",            settings.loudRange.load());
     xml.setAttribute ("loudMode",             settings.loudMode.load());
+    xml.setAttribute ("anaSlope",             settings.anaSlope.load());
+    xml.setAttribute ("anaAverage",           settings.anaAverage.load());
     xml.setAttribute ("loudGraph",            settings.loudGraph.load() ? 1 : 0);
     xml.setAttribute ("spectro3D",            settings.spectro3D.load() ? 1 : 0);
     xml.setAttribute ("spectroZoom",          settings.spectroZoom.load());
@@ -289,6 +291,8 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.loudTarget          = xml.getIntAttribute ("loudTarget", 3);
     settings.loudRange           = xml.getIntAttribute ("loudRange", 0);
     settings.loudMode            = juce::jlimit (0, 2, xml.getIntAttribute ("loudMode", 0));
+    settings.anaSlope            = juce::jlimit (0, 3, xml.getIntAttribute ("anaSlope", 0));
+    settings.anaAverage          = juce::jlimit (0, 2, xml.getIntAttribute ("anaAverage", 0));
     settings.loudGraph           = xml.getIntAttribute ("loudGraph", 0) != 0;
     settings.spectro3D           = xml.getIntAttribute ("spectro3D", 0) != 0;
     settings.spectroZoom         = juce::jlimit (0, 4, xml.getIntAttribute ("spectroZoom", 0));

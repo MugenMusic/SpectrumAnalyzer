@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.5";
+    constexpr const char* pluginVersionText = "v0.9.6";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -13,6 +13,7 @@ namespace
 
     constexpr float rangeTable[]         = { -60.0f, -90.0f, -120.0f };
     constexpr float tiltTable[]          = { 0.0f, 3.0f, 4.5f };       // dB per octave
+    constexpr float anaSlopeTable[]      = { 0.0f, 3.0f, 4.5f, 6.0f };   // analyzer slope, dB per octave (pivot at 1 kHz)
     constexpr float zoomLow[]            = { 20.0f, 20.0f, 20.0f, 150.0f, 2000.0f };      // spectrogram zoom presets
     constexpr float zoomHigh[]           = { 20000.0f, 500.0f, 150.0f, 5000.0f, 20000.0f };
     constexpr float columnsPerFrame[]    = { 0.5f, 1.0f, 2.0f };       // spectrogram scroll: slow, medium, fast
@@ -114,6 +115,10 @@ namespace
     const MapStop magmaStops[] = { { 0.00f, 0, 0, 4 }, { 0.13f, 28, 16, 68 }, { 0.25f, 79, 18, 123 }, { 0.38f, 129, 37, 129 },
                                    { 0.50f, 181, 54, 122 }, { 0.63f, 229, 80, 100 }, { 0.75f, 251, 135, 97 },
                                    { 0.88f, 254, 194, 135 }, { 1.00f, 252, 253, 191 } };
+    // iZotope Insight style: black, deep blue, violet, magenta, orange, yellow, white
+    const MapStop insightStops[] = { { 0.00f, 0, 0, 0 }, { 0.10f, 6, 10, 48 }, { 0.25f, 22, 50, 170 }, { 0.40f, 92, 40, 190 },
+                                     { 0.55f, 200, 36, 150 }, { 0.70f, 255, 96, 60 }, { 0.84f, 255, 190, 60 },
+                                     { 0.94f, 255, 244, 140 }, { 1.00f, 255, 255, 255 } };
     const MapStop infernoStops[] = { { 0.00f, 0, 0, 4 }, { 0.13f, 31, 12, 72 }, { 0.25f, 85, 15, 109 }, { 0.38f, 136, 34, 106 },
                                      { 0.50f, 186, 54, 85 }, { 0.63f, 227, 89, 51 }, { 0.75f, 249, 140, 10 },
                                      { 0.88f, 249, 201, 50 }, { 1.00f, 252, 255, 164 } };
@@ -169,6 +174,7 @@ namespace
             case 5: return colourFromStops (fireStops, t);
             case 6: return colourFromStops (rainbowStops, t);
             case 7: return colourFromStops (grayStops, t);
+            case 9: return colourFromStops (insightStops, t);
             default: break;
         }
 
@@ -388,10 +394,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     tabLoudness.onClick = [this] { panelPage = 5; updatePanelVisibility(); };
 
     // ---- Look: colour map, custom colour, background, line thickness, signature
-    const char* mapNames[] = { "Magma", "Inferno", "Viridis", "Plasma", "Ice", "Fire", "Rainbow", "Grayscale", "Custom color" };
-    for (int i = 0; i < 9; ++i)
+    const char* mapNames[] = { "Magma", "Inferno", "Viridis", "Plasma", "Ice", "Fire", "Rainbow", "Grayscale", "Custom color", "Insight (blue - magenta - gold)" };
+    for (int i = 0; i < 10; ++i)
         colourMapBox.addItem (mapNames[i], i + 1);
-    colourMapBox.setSelectedId (juce::jlimit (0, 8, s.colourMap.load()) + 1, juce::dontSendNotification);
+    colourMapBox.setSelectedId (juce::jlimit (0, 9, s.colourMap.load()) + 1, juce::dontSendNotification);
     colourMapBox.onChange = [this] { audioProcessor.settings.colourMap = colourMapBox.getSelectedId() - 1; };
     addChildComponent (colourMapBox);
 
@@ -644,6 +650,25 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     anaFillBox.onChange = [this] { audioProcessor.settings.anaFill = (anaFillBox.getSelectedId() == 1) ? 1 : 0; };
     addChildComponent (anaFillBox);
 
+    anaSlopeBox.addItem ("Flat (0 dB/oct)", 1);
+    anaSlopeBox.addItem ("3 dB/oct (pink-like)", 2);
+    anaSlopeBox.addItem ("4.5 dB/oct (typical mix)", 3);
+    anaSlopeBox.addItem ("6 dB/oct", 4);
+    anaSlopeBox.setSelectedId (juce::jlimit (0, 3, s.anaSlope.load()) + 1, juce::dontSendNotification);
+    anaSlopeBox.onChange = [this] { audioProcessor.settings.anaSlope = anaSlopeBox.getSelectedId() - 1; };
+    addChildComponent (anaSlopeBox);
+
+    anaAverageBox.addItem ("Off", 1);
+    anaAverageBox.addItem ("Whole song (until restart)", 2);
+    anaAverageBox.addItem ("Last 30 seconds", 3);
+    anaAverageBox.setSelectedId (juce::jlimit (0, 2, s.anaAverage.load()) + 1, juce::dontSendNotification);
+    anaAverageBox.onChange = [this] { audioProcessor.settings.anaAverage = anaAverageBox.getSelectedId() - 1; };
+    addChildComponent (anaAverageBox);
+
+    anaAvgResetButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
+    anaAvgResetButton.onClick = [this] { anaAvgCount = 0.0; };
+    addChildComponent (anaAvgResetButton);
+
     anaRefSaveButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
     anaRefClearButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
     anaRefSaveButton.onClick = [this] { anaRefDb = anaSmoothDb; anaRefOn = true; repaint(); };
@@ -797,7 +822,7 @@ void ParallaxEditor::syncControlsFromSettings()
     spectroZoomBox.setSelectedId (juce::jlimit (0, 4, s.spectroZoom.load()) + 1, quiet);
     scopeTriggerBox.setSelectedId (juce::jlimit (0, 3, s.scopeTrigger.load()) + 1, quiet);
 
-    colourMapBox.setSelectedId (juce::jlimit (0, 8, s.colourMap.load()) + 1, quiet);
+    colourMapBox.setSelectedId (juce::jlimit (0, 9, s.colourMap.load()) + 1, quiet);
     swatchesCustom.setSelectedFromColour (juce::Colour (s.customColour.load()));
     backgroundBox.setSelectedId (juce::jlimit (0, 3, s.background.load()) + 1, quiet);
     thicknessSlider.setValue ((double) s.lineThickness.load(), quiet);
@@ -830,6 +855,8 @@ void ParallaxEditor::syncControlsFromSettings()
     anaSmoothBox.setSelectedId (juce::jlimit (0, 3, s.anaSmoothing.load()) + 1, quiet);
     anaPeakBox.setSelectedId (juce::jlimit (0, 2, s.anaPeak.load()) + 1, quiet);
     anaFillBox.setSelectedId (s.anaFill.load() != 0 ? 1 : 2, quiet);
+    anaSlopeBox.setSelectedId (juce::jlimit (0, 3, s.anaSlope.load()) + 1, quiet);
+    anaAverageBox.setSelectedId (juce::jlimit (0, 2, s.anaAverage.load()) + 1, quiet);
     swatchesAna.setSelectedFromColour (juce::Colour (s.anaColour.load()));
 
     loudTargetBox.setSelectedId (juce::jlimit (0, 5, s.loudTarget.load()) + 1, quiet);
@@ -854,6 +881,7 @@ namespace
     const std::initializer_list<FactoryPreset> factoryPresets =
     {
         { "Default", {} },
+        { "Insight", { { "colourMap", "9" }, { "background", "1" }, { "sharpness", "2" }, { "colourBoost", "2" }, { "spectro3D", "1" } } },
         { "Neon Night", { { "colourMap", "3" }, { "background", "2" }, { "anaColour", "ff3ad0ff" }, { "scopeColour", "ff3ad0ff" },
                           { "scopeColourSide", "ffff4fb8" }, { "gonioColour", "ff3ad0ff" }, { "corrScheme", "1" }, { "loudScheme", "1" } } },
         { "Sunset", { { "colourMap", "1" }, { "background", "3" }, { "anaColour", "ffff9a3c" }, { "scopeColour", "ffff9a3c" },
@@ -1010,7 +1038,7 @@ void ParallaxEditor::updatePanelVisibility()
     show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
           open && panelPage == 3);
 
-    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton }, open && panelPage == 4);
+    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton, &anaSlopeBox, &anaAverageBox, &anaAvgResetButton }, open && panelPage == 4);
 
     show ({ &loudTargetBox, &loudRangeBox, &loudSchemeBox, &swatchesLoudLow, &swatchesLoudTarget, &swatchesLoudOver },
           open && panelPage == 5);
@@ -1430,6 +1458,16 @@ void ParallaxEditor::resized()
         anaFillBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
+        label (col, 4, "Slope (compensation, pivot at 1 kHz)");
+        anaSlopeBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        label (col, 4, "Long-term average (tonal balance)");
+        anaAverageBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (4);
+        anaAvgResetButton.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
         label (col, 4, "Line thickness");
         thicknessSliderB.setBounds (col.removeFromTop (18));
         col.removeFromTop (8);
@@ -1511,6 +1549,7 @@ void ParallaxEditor::mouseDoubleClick (const juce::MouseEvent& e)
     {
         anaPeakDb.fill (floorDb);
         anaHold.fill (0);
+        anaAvgCount = 0.0;
     }
 }
 
@@ -1540,7 +1579,7 @@ void ParallaxEditor::computeLevels (const float* samples)
 }
 
 // Level (in dB) for a frequency range, including the tilt setting
-float ParallaxEditor::levelAt (const Spectrum& data, float f0, float f1, float binHz) const
+float ParallaxEditor::levelAt (const Spectrum& data, float f0, float f1, float binHz, float tiltDbPerOctave) const
 {
     const float b0 = f0 / binHz;
     const float b1 = f1 / binHz;
@@ -1565,8 +1604,7 @@ float ParallaxEditor::levelAt (const Spectrum& data, float f0, float f1, float b
             m = std::max (m, data[(size_t) i]);
     }
 
-    const float tilt = tiltTable[juce::jlimit (0, 2, audioProcessor.settings.tilt.load())];
-    return m + tilt * std::log2 (std::sqrt (f0 * f1) / 1000.0f);
+    return m + tiltDbPerOctave * std::log2 (std::sqrt (f0 * f1) / 1000.0f);
 }
 
 // The colour for each level comes from a table of 256 colours
@@ -1680,7 +1718,7 @@ void ParallaxEditor::addSpectrogramColumn()
         const float fTop    = minFreq * std::pow (ratio, (float) (spectrogramRows - r) / (float) spectrogramRows);
         const float fBottom = minFreq * std::pow (ratio, (float) (spectrogramRows - r - 1) / (float) spectrogramRows);
 
-        spectrogramLevels[(size_t) spectrogramWriteCol * (size_t) spectrogramRows + (size_t) r] = levelAt (levels, fBottom, fTop, binHz);
+        spectrogramLevels[(size_t) spectrogramWriteCol * (size_t) spectrogramRows + (size_t) r] = levelAt (levels, fBottom, fTop, binHz, tiltTable[juce::jlimit (0, 2, audioProcessor.settings.tilt.load())]);
     }
 
     // 2) the colours (with the sharpness setting applied)
@@ -1941,7 +1979,28 @@ void ParallaxEditor::updateAnalyzer()
         {
             const float f0 = minFreq * std::pow (ratio, (float) p / (float) anaPoints);
             const float f1 = minFreq * std::pow (ratio, (float) (p + 1) / (float) anaPoints);
-            raw[(size_t) p] = levelAt (levels, f0, f1, binHz);
+            raw[(size_t) p] = levelAt (levels, f0, f1, binHz, anaSlopeTable[juce::jlimit (0, 3, s.anaSlope.load())]);
+        }
+
+        // slope or average mode changed: the saved curves no longer match
+        {
+            const int slopeNow = juce::jlimit (0, 3, s.anaSlope.load());
+            const int averageNow = juce::jlimit (0, 2, s.anaAverage.load());
+
+            if (slopeNow != anaSlopeShown)
+            {
+                if (anaSlopeShown >= 0)
+                    anaRefOn = false;
+                anaAvgCount = 0.0;
+                anaPeakDb.fill (floorDb);
+                anaSlopeShown = slopeNow;
+            }
+
+            if (averageNow != anaAvgModeShown)
+            {
+                anaAvgCount = 0.0;
+                anaAvgModeShown = averageNow;
+            }
         }
 
         // smoothing: average of the power over a fraction of an octave
@@ -1965,6 +2024,28 @@ void ParallaxEditor::updateAnalyzer()
                 const double mean = (prefix[(size_t) hi + 1] - prefix[(size_t) lo]) / (double) (hi - lo + 1);
 
                 target[(size_t) p] = (float) juce::jmax ((double) floorDb, 10.0 * std::log10 (mean + 1.0e-14));
+            }
+        }
+
+        // long-term average: only while there is sound, so silence does not pull the picture down
+        if (anaAvgModeShown > 0)
+        {
+            float loudest = floorDb;
+            for (const float v : target)
+                loudest = std::max (loudest, v);
+
+            if (loudest > -75.0f)
+            {
+                const double blend = (anaAvgModeShown == 1) ? 1.0 / (anaAvgCount + 1.0) : (anaAvgCount < 1.0 ? 1.0 : 1.0 - std::exp (-1.0 / (30.0 * 30.0)));
+
+                for (size_t p = 0; p < (size_t) anaPoints; ++p)
+                {
+                    const double power = std::pow (10.0, (double) target[p] / 10.0);
+                    anaAvgPower[p] += (power - anaAvgPower[p]) * blend;
+                    anaAvgDb[p] = (float) juce::jmax ((double) floorDb, 10.0 * std::log10 (anaAvgPower[p] + 1.0e-14));
+                }
+
+                anaAvgCount += 1.0;
             }
         }
 
@@ -2015,6 +2096,9 @@ void ParallaxEditor::updateAnalyzer()
 
                 anaReadout1 = frequencyText (freq) + "   " + noteName (freq);
                 anaReadout2 = juce::String (anaSmoothDb[index], 1) + " dB";
+
+                if (anaAvgModeShown > 0 && anaAvgCount > 0.0)
+                    anaReadout2 += "   avg " + juce::String (anaAvgDb[index], 1);
 
                 if (anaRefOn)
                 {
@@ -2604,6 +2688,38 @@ void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float
     const float depthX = plot.getWidth() * 0.16f;
     const float amplitude = plot.getHeight() * 0.50f;
 
+    // floor grid: one line per frequency going into the depth, and the level scale at the left of the front slice
+    {
+        const float gridFreqs[] = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
+        const float backScale = 1.0f - 0.28f;
+
+        for (const float f : gridFreqs)
+        {
+            if (f < zoomLo * 0.999f || f > zoomHi * 1.001f)
+                continue;
+
+            const float pos = std::log (f / zoomLo) / std::log (zoomHi / zoomLo);
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.drawLine (frontX + pos * width, frontY, frontX + depthX + pos * width * backScale, frontY - depthY, 1.0f);
+        }
+
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.drawLine (frontX, frontY, frontX + width, frontY, 1.0f);
+        g.drawLine (frontX + depthX, frontY - depthY, frontX + depthX + width * backScale, frontY - depthY, 1.0f);
+
+        g.setFont (10.0f);
+        for (float db = 0.0f; db >= displayMinDb + 5.0f; db -= 20.0f)
+        {
+            const float tt = (db - displayMinDb) / (maxDb - displayMinDb);
+            const float y = frontY - tt * amplitude;
+
+            g.setColour (juce::Colours::white.withAlpha (0.05f));
+            g.drawHorizontalLine ((int) y, frontX, frontX + width);
+            g.setColour (juce::Colours::white.withAlpha (0.5f));
+            g.drawText (juce::String ((int) db), juce::Rectangle<int> ((int) frontX - 34, (int) y - 6, 30, 12), juce::Justification::centredRight);
+        }
+    }
+
     std::array<float, points> values {};
 
     for (int i = slices - 1; i >= 0; --i)
@@ -2631,7 +2747,7 @@ void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float
         auto xOf = [&] (int j) { return leftX + ((float) j / (float) (points - 1)) * width * scale; };
         auto yOf = [&] (int j) { return baseY - values[(size_t) j] * amplitude * scale; };
 
-        // body: hides the slices behind
+        // body: first black (hides the slices behind), then a vertical colour gradient: bright at the top, deep at the bottom
         juce::Path body;
         body.startNewSubPath (xOf (0), baseY + 3.0f);
 
@@ -2644,19 +2760,21 @@ void ParallaxEditor::drawSpectrogram3D (juce::Graphics& g, juce::Rectangle<float
         g.setColour (juce::Colours::black);
         g.fillPath (body);
 
-        const auto peakColour = colourLut[(size_t) ((0.15f + 0.85f * peak) * 255.0f + 0.5f)];
-        g.setGradientFill (juce::ColourGradient (peakColour.withAlpha (0.30f * (1.0f - 0.55f * depth)), 0.0f, baseY - peak * amplitude * scale,
-                                                 juce::Colours::transparentBlack, 0.0f, baseY, false));
+        const float fade = 1.0f - 0.45f * depth;
+        const auto topColour    = colourLut[(size_t) ((0.20f + 0.80f * peak) * 255.0f + 0.5f)];
+        const auto bottomColour = colourLut[(size_t) ((0.05f + 0.25f * peak) * 255.0f + 0.5f)];
+        g.setGradientFill (juce::ColourGradient (topColour.withAlpha (0.85f * fade), 0.0f, baseY - peak * amplitude * scale,
+                                                 bottomColour.withAlpha (0.55f * fade), 0.0f, baseY, false));
         g.fillPath (body);
 
-        // line: colour follows the level, the nearest slices are thicker and brighter
-        const float alpha = 0.40f + 0.60f * (1.0f - depth);
-        const float thickness = 1.0f + 1.0f * (1.0f - depth) * (1.0f - depth) + (i == 0 ? 0.8f : 0.0f);
+        // outline: colour follows the level, the nearest slices are thicker and brighter
+        const float alpha = 0.50f + 0.50f * (1.0f - depth);
+        const float thickness = 1.0f + 0.8f * (1.0f - depth) * (1.0f - depth) + (i == 0 ? 0.6f : 0.0f);
 
         for (int j = 0; j < points - 1; ++j)
         {
             const float t = 0.5f * (values[(size_t) j] + values[(size_t) j + 1]);
-            g.setColour (colourLut[(size_t) ((0.12f + 0.88f * t) * 255.0f + 0.5f)].withAlpha (alpha));
+            g.setColour (colourLut[(size_t) ((0.25f + 0.75f * t) * 255.0f + 0.5f)].withAlpha (alpha));
             g.drawLine (xOf (j), yOf (j), xOf (j + 1), yOf (j + 1), thickness);
         }
 
@@ -3152,6 +3270,31 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
             g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.50f), 0.0f, plot.getY(),
                                                      colour.withAlpha (0.03f), 0.0f, plot.getBottom(), false));
             g.fillPath (fill);
+        }
+
+        // long-term average
+        if (anaAvgModeShown > 0 && anaAvgCount > 0.0)
+        {
+            juce::Path average;
+
+            for (int p = 0; p < anaPoints; ++p)
+            {
+                const float x = plot.getX() + plot.getWidth() * ((float) p + 0.5f) / (float) anaPoints;
+                const float y = yForDb (anaAvgDb[(size_t) p]);
+
+                if (p == 0) average.startNewSubPath (x, y);
+                else        average.lineTo (x, y);
+            }
+
+            const juce::Colour amber (0xffffb84a);
+            g.setColour (amber.withAlpha (0.18f));
+            g.strokePath (average, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (amber);
+            g.strokePath (average, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            g.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
+            g.drawText (anaAvgModeShown == 1 ? "AVG song" : "AVG 30 s", juce::Rectangle<int> ((int) plot.getRight() - 170, (int) plot.getY() + 8, 60, 12),
+                        juce::Justification::centredRight);
         }
 
         // saved reference curve

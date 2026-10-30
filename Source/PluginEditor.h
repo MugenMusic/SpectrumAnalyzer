@@ -260,7 +260,7 @@ private:
     void updateScope();
     void updateAnalyzer();
     void updateGoniometer();
-    float levelAt (const Spectrum& data, float f0, float f1, float binHz) const;
+    float levelAt (const Spectrum& data, float f0, float f1, float binHz, float tiltDbPerOctave) const;
     juce::ColourGradient makeColourMapGradient (juce::Rectangle<float> area, float alpha) const;
 
     // layout (spectrogram, scope and the phase column share the window)
@@ -343,6 +343,10 @@ private:
     std::array<int, anaPoints> anaHold {};
     std::array<float, anaPoints> anaRefDb {};             // saved reference curve
     bool anaRefOn = false;
+    std::array<double, anaPoints> anaAvgPower {};         // long-term average (power, one value per point)
+    std::array<float, anaPoints> anaAvgDb {};
+    double anaAvgCount = 0.0;
+    int anaAvgModeShown = -1, anaSlopeShown = -1;
     juce::String anaReadout1, anaReadout2;
     float anaLastX = -1.0f;
     int anaTick = 0;
@@ -383,7 +387,7 @@ private:
     juce::TextButton loudGraphButton { "Graph" };
     int panelPage = 0;
 
-    juce::ComboBox spectroZoomBox, scopeTriggerBox;
+    juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox;
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox,
@@ -393,7 +397,7 @@ private:
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
     juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider;
     CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearCorrelation, gearLoudness;
-    juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" };
+    juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" }, anaAvgResetButton { "Restart average" };
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
     struct PanelLabel { juce::String text; juce::Rectangle<int> rect; int page; };
     std::vector<PanelLabel> panelLabels;

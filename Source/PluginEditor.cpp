@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.9";
+    constexpr const char* pluginVersionText = "v0.9.9 V2";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -1337,7 +1337,7 @@ void ParallaxEditor::resized()
         audioProcessor.settings.editorHeight = getHeight();
     }
 
-    presetsButton.setBounds (640, 6, 62, 22);
+    presetsButton.setBounds (638, 6, 58, 22);
 
     settingsButton.setBounds (getWidth() - 116, 4, 106, 26);
 
@@ -2383,7 +2383,7 @@ void ParallaxEditor::timerCallback()
     {
         // the mouse is followed even over the buttons (the position is read here, not from mouse events)
         const float spacing = 14.0f;
-        const juce::Rectangle<float> titleBounds ((float) getWidth() - 116.0f - 54.0f - 8.0f - 8.0f * spacing, 4.0f, 8.0f * spacing, 26.0f);
+        const juce::Rectangle<float> titleBounds ((float) getWidth() - 116.0f - 66.0f - 8.0f - 8.0f * spacing, 4.0f, 8.0f * spacing, 26.0f);
         const auto zone = titleBounds.expanded (170.0f, 70.0f);
         const auto mouse = getLocalPoint (nullptr, juce::Desktop::getInstance().getMainMouseSource().getScreenPosition());
 
@@ -2467,7 +2467,7 @@ void ParallaxEditor::timerCallback()
 
         const float target = audioProcessor.correlation.load();
         corrShown += (target - corrShown) * 0.35f;
-        corrInstant = audioProcessor.correlationFast.load();      // no smoothing: the marker is as fast as the sound
+        corrInstant = corrShown;                                   // the marker moves exactly with the bar
 
         for (size_t b = 0; b < 3; ++b)
             bandShown[b] += (audioProcessor.correlationBand[b].load() - bandShown[b]) * 0.25f;
@@ -3849,7 +3849,7 @@ void ParallaxEditor::paint (juce::Graphics& g)
     {
         const char* letters[] = { "P", "A", "R", "A", "L", "L", "A", "X" };
         const float spacing = 14.0f;
-        const float startX = (float) getWidth() - 116.0f - 54.0f - 8.0f - 8.0f * spacing;
+        const float startX = (float) getWidth() - 116.0f - 66.0f - 8.0f - 8.0f * spacing;
         const juce::Rectangle<float> titleBounds (startX, 4.0f, 8.0f * spacing, 26.0f);
 
         g.setFont (juce::FontOptions (15.0f).withStyle ("Bold"));
@@ -3878,7 +3878,7 @@ void ParallaxEditor::paint (juce::Graphics& g)
 
         g.setColour (juce::Colours::white.withAlpha (0.35f));
         g.setFont (11.0f);
-        g.drawText (pluginVersionText, juce::Rectangle<int> (getWidth() - 116 - 54, 4, 48, 26), juce::Justification::centredRight);
+        g.drawText (pluginVersionText, juce::Rectangle<int> (getWidth() - 116 - 66, 4, 60, 26), juce::Justification::centredRight);
     }
 
     if (analyzerOn)

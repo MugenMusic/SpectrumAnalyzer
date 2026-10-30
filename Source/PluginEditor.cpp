@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.8";
+    constexpr const char* pluginVersionText = "v0.9.9";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -1587,18 +1587,6 @@ void ParallaxEditor::mouseMove (const juce::MouseEvent& e)
     hoverPos = e.position;
     hoverActive = getPlotBounds().contains (e.position) && ! overPanel;
 
-    // name in the header: the layers follow the mouse when it is near
-    {
-        const float spacing = 14.0f;
-        const juce::Rectangle<float> titleBounds ((float) getWidth() - 116.0f - 54.0f - 8.0f - 8.0f * spacing, 4.0f, 8.0f * spacing, 26.0f);
-        const auto zone = titleBounds.expanded (70.0f, 26.0f);
-
-        if (zone.contains (e.position))
-            titleTarget = { juce::jlimit (-1.0f, 1.0f, (e.position.x - titleBounds.getCentreX()) / (zone.getWidth() * 0.5f)),
-                            juce::jlimit (-1.0f, 1.0f, (e.position.y - titleBounds.getCentreY()) / (zone.getHeight() * 0.5f)) };
-        else
-            titleTarget = { 0.0f, 0.0f };
-    }
 
     const bool wasAnalyzer = hoverAnalyzer;
     hoverAnalyzer = getAnalyzerBounds().contains (e.position) && ! overPanel;
@@ -2392,7 +2380,21 @@ void ParallaxEditor::timerCallback()
     }
 
     // ---- name in the header: smooth movement of the parallax
-    titleParallax += (titleTarget - titleParallax) * 0.22f;
+    {
+        // the mouse is followed even over the buttons (the position is read here, not from mouse events)
+        const float spacing = 14.0f;
+        const juce::Rectangle<float> titleBounds ((float) getWidth() - 116.0f - 54.0f - 8.0f - 8.0f * spacing, 4.0f, 8.0f * spacing, 26.0f);
+        const auto zone = titleBounds.expanded (170.0f, 70.0f);
+        const auto mouse = getLocalPoint (nullptr, juce::Desktop::getInstance().getMainMouseSource().getScreenPosition());
+
+        if (isShowing() && zone.contains (mouse))
+            titleTarget = { juce::jlimit (-1.0f, 1.0f, (mouse.x - titleBounds.getCentreX()) / (zone.getWidth() * 0.5f) * 1.6f),
+                            juce::jlimit (-1.0f, 1.0f, (mouse.y - titleBounds.getCentreY()) / (zone.getHeight() * 0.5f) * 1.6f) };
+        else
+            titleTarget = { 0.0f, 0.0f };
+    }
+
+    titleParallax += (titleTarget - titleParallax) * 0.30f;
 
     // ---- analyzer
     if (settings.showAnalyzer.load())
@@ -2465,6 +2467,7 @@ void ParallaxEditor::timerCallback()
 
         const float target = audioProcessor.correlation.load();
         corrShown += (target - corrShown) * 0.35f;
+        corrInstant = audioProcessor.correlationFast.load();      // no smoothing: the marker is as fast as the sound
 
         for (size_t b = 0; b < 3; ++b)
             bandShown[b] += (audioProcessor.correlationBand[b].load() - bandShown[b]) * 0.25f;
@@ -3043,15 +3046,16 @@ void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> 
         }
     }
 
-    // markers: centre line and the lowest recent value
-    g.setColour (juce::Colours::white.withAlpha (0.55f));
+    // markers: centre line and the live value (a bright line that follows the sound without delay)
+    g.setColour (juce::Colours::white.withAlpha (0.35f));
     g.drawVerticalLine ((int) barArea.getCentreX(), barArea.getY() - 3.0f, barArea.getBottom() + 3.0f);
 
-    if (corrMinHold < value - 0.03f)
     {
-        const float x = barArea.getX() + (corrMinHold + 1.0f) * 0.5f * barArea.getWidth();
-        g.setColour (juce::Colours::white.withAlpha (0.9f));
-        g.fillRoundedRectangle (x - 1.0f, barArea.getY() - 3.0f, 2.0f, barArea.getHeight() + 6.0f, 1.0f);
+        const float x = barArea.getX() + (juce::jlimit (-1.0f, 1.0f, corrInstant) + 1.0f) * 0.5f * barArea.getWidth();
+        g.setColour (juce::Colours::white.withAlpha (0.25f));
+        g.fillRoundedRectangle (x - 3.0f, barArea.getY() - 5.0f, 6.0f, barArea.getHeight() + 10.0f, 3.0f);
+        g.setColour (juce::Colours::white);
+        g.fillRoundedRectangle (x - 1.0f, barArea.getY() - 4.0f, 2.0f, barArea.getHeight() + 8.0f, 1.0f);
     }
 
     // scale
@@ -3850,10 +3854,9 @@ void ParallaxEditor::paint (juce::Graphics& g)
 
         g.setFont (juce::FontOptions (15.0f).withStyle ("Bold"));
 
+        // layer 0 is the front, the last layer is the back. The back stays still, the front moves the most.
         const float px = titleParallax.x, py = titleParallax.y;
-        const float ex = 0.45f - px * 0.9f;                  // direction of the depth (follows the mouse)
-        const float ey = 0.65f - py * 0.8f;
-        constexpr int layers = 7;
+        constexpr int layers = 8;
 
         for (int k = layers; k >= 0; --k)
         {
@@ -3862,10 +3865,11 @@ void ParallaxEditor::paint (juce::Graphics& g)
             if (front)
                 g.setGradientFill (makeColourMapGradient (titleBounds, 1.0f));
             else
-                g.setGradientFill (makeColourMapGradient (titleBounds, 0.55f - 0.065f * (float) k));
+                g.setGradientFill (makeColourMapGradient (titleBounds, 0.60f - 0.06f * (float) k));
 
-            const float offsetX = front ? px * 2.5f : px * 2.5f + ex * (float) k;
-            const float offsetY = front ? py * 2.0f : py * 2.0f + ey * (float) k;
+            const float reach = (float) (layers - k);                      // how far this layer is from the back
+            const float offsetX = 0.40f * (float) k + px * reach * 1.5f;
+            const float offsetY = 0.60f * (float) k + py * reach * 1.0f;
 
             for (int i = 0; i < 8; ++i)
                 g.drawText (letters[i], juce::Rectangle<float> (startX + (float) i * spacing + offsetX, 4.0f + offsetY, spacing, 26.0f),

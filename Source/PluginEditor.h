@@ -362,6 +362,7 @@ private:
     juce::Image gonioImage;
     float corrShown = 1.0f;
     float gonioAutoGain = 1.0f;
+    float corrInstant = 1.0f;
     juce::Point<float> titleParallax, titleTarget;
     float corrMinHold = 1.0f;
     std::array<float, 3> bandShown { { 1.0f, 1.0f, 1.0f } };

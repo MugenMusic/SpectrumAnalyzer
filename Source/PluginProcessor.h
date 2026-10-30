@@ -125,6 +125,7 @@ public:
 
     // Stereo correlation between left and right: -1 (opposite phase) ... 0 ... +1 (identical / mono)
     std::atomic<float> correlation { 1.0f };
+    std::atomic<float> correlationFast { 1.0f };      // same, but only 30 ms of memory: the marker of the meter
 
     // The same, for three bands: 0 = low (below 150 Hz), 1 = mid, 2 = high (above 2.5 kHz)
     std::array<std::atomic<float>, 3> correlationBand { { { 1.0f }, { 1.0f }, { 1.0f } } };
@@ -215,6 +216,7 @@ private:
 
     // correlation (audio thread only): running averages of L*L, R*R and L*R
     double corrLL = 0.0, corrRR = 0.0, corrLR = 0.0;
+    double fastLL = 0.0, fastRR = 0.0, fastLR = 0.0;
 
     // per band (audio thread only): two one-pole low-pass stages per channel and per crossover
     double lowPassA[2][2] = {}, lowPassB[2][2] = {};

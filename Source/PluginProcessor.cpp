@@ -21,6 +21,7 @@ void ParallaxProcessor::prepareToPlay (double sampleRate, int)
 {
     currentSampleRate = sampleRate;
     corrLL = corrRR = corrLR = 0.0;
+    fastLL = fastRR = fastLR = 0.0;
     for (int c = 0; c < 2; ++c)
         for (int k = 0; k < 2; ++k)
             lowPassA[c][k] = lowPassB[c][k] = 0.0;
@@ -123,6 +124,7 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     static const double correlationTimes[] = { 0.1, 0.5, 2.0 };
     const double tau = correlationTimes[juce::jlimit (0, 2, settings.corrSpeed.load())];
     const double alpha = 1.0 - std::exp (-1.0 / (tau * currentSampleRate.load()));
+    const double alphaFast = 1.0 - std::exp (-1.0 / (0.030 * currentSampleRate.load()));
 
     // crossovers for the band correlation (150 Hz and 2.5 kHz)
     const double twoPi = 6.283185307179586;
@@ -144,6 +146,9 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         corrLL += alpha * (l * l - corrLL);
         corrRR += alpha * (r * r - corrRR);
         corrLR += alpha * (l * r - corrLR);
+        fastLL += alphaFast * (l * l - fastLL);
+        fastRR += alphaFast * (r * r - fastRR);
+        fastLR += alphaFast * (l * r - fastLR);
 
         // the same for three bands: low, mid and high
         {
@@ -190,6 +195,12 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const double denominator = std::sqrt (corrLL * corrRR);
     if (denominator > 1.0e-9)
         correlation.store ((float) juce::jlimit (-1.0, 1.0, corrLR / denominator), std::memory_order_relaxed);
+
+    {
+        const double fastDenominator = std::sqrt (fastLL * fastRR);
+        if (fastDenominator > 1.0e-9)
+            correlationFast.store ((float) juce::jlimit (-1.0, 1.0, fastLR / fastDenominator), std::memory_order_relaxed);
+    }
 
     for (int b = 0; b < 3; ++b)
     {

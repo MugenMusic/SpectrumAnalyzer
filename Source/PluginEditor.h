@@ -337,6 +337,8 @@ private:
     bool scopeSideActive = false;
     juce::String scopeLabel;
     juce::String scopeFreeLabel;
+    double scopeWindowSeconds = 0.1;
+    bool scopeLimited = false;
 
     // spectrum analyzer: smoothed curve and peak line (dB per point, log-spaced frequencies)
     std::array<float, anaPoints> anaSmoothDb {}, anaPeakDb {};
@@ -394,12 +396,12 @@ private:
     juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox, anaSourceBox;
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
-                   scopeTimeBox, scopeFilterBox,
+                   scopeTimeBox, scopeFilterBox, scopeClipBox,
                    gonioStyleBox, gonioGainBox, corrSpeedBox, corrSchemeBox,
                    anaSmoothBox, anaPeakBox, anaFillBox, loudTargetBox, loudRangeBox, loudSchemeBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
-    juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider;
+    juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider, scopeGainSlider;
     CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearCorrelation, gearLoudness;
     juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" }, anaAvgResetButton { "Restart average" };
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;

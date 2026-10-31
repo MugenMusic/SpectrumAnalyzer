@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.9 V2";
+    constexpr const char* pluginVersionText = "v0.9.10";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -31,9 +31,19 @@ namespace
         { "10 ms",  0.0, 10.0 },  { "20 ms", 0.0, 20.0 },  { "50 ms", 0.0, 50.0 },  { "100 ms", 0.0, 100.0 },
         { "1/32",   0.125, 0.0 }, { "1/16T", 1.0 / 6.0, 0.0 }, { "1/16", 0.25, 0.0 },
         { "1/8T",   1.0 / 3.0, 0.0 }, { "1/8", 0.5, 0.0 }, { "1/4T", 2.0 / 3.0, 0.0 },
-        { "1/4",    1.0, 0.0 },   { "1/2", 2.0, 0.0 },     { "1 bar", -1.0, 0.0 }, { "2 bars", -2.0, 0.0 }
+        { "1/4",    1.0, 0.0 },   { "1/2", 2.0, 0.0 },     { "1 bar", -1.0, 0.0 }, { "2 bars", -2.0, 0.0 },
+        // added later: they go at the end so saved projects keep pointing at the same window
+        { "1/128",  0.03125, 0.0 }, { "1/64", 0.0625, 0.0 },
+        { "1/16 dotted", 0.375, 0.0 }, { "1/8 dotted", 0.75, 0.0 }, { "1/4 dotted", 1.5, 0.0 },
+        { "3 bars", -3.0, 0.0 }, { "4 bars", -4.0, 0.0 }, { "6 bars", -6.0, 0.0 },
+        { "8 bars", -8.0, 0.0 }, { "12 bars", -12.0, 0.0 }, { "16 bars", -16.0, 0.0 },
+        { "200 ms", 0.0, 200.0 }, { "500 ms", 0.0, 500.0 }, { "1 s", 0.0, 1000.0 }, { "2 s", 0.0, 2000.0 }
     };
-    constexpr int numScopeOptions = 14;
+    constexpr int numScopeOptions = 29;
+
+    // order in the menu (numbers are positions in scopeOptions)
+    constexpr int scopeMenuOrder[] = { 0, 1, 2, 3, 25, 26, 27, 28, -1,
+                                       14, 15, 4, 5, 6, 16, 7, 8, 17, 9, 10, 18, 11, 12, 13, 19, 20, 21, 22, 23, 24 };
 
     constexpr float phaseColumnWidth = 270.0f;
     constexpr float loudnessColumnWidth = 250.0f;
@@ -521,8 +531,13 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addChildComponent (tiltBox);
 
     // ---- Scope page: window (time or note length), filter, solid colours only
-    for (int i = 0; i < numScopeOptions; ++i)
-        scopeTimeBox.addItem (scopeOptions[i].label, i + 1);
+    for (const int i : scopeMenuOrder)
+    {
+        if (i < 0)
+            scopeTimeBox.addSeparator();
+        else
+            scopeTimeBox.addItem (scopeOptions[i].label, i + 1);
+    }
     scopeTimeBox.setSelectedId (juce::jlimit (0, numScopeOptions - 1, s.scopeTime.load()) + 1, juce::dontSendNotification);
     scopeTimeBox.onChange = [this] { audioProcessor.settings.scopeTime = scopeTimeBox.getSelectedId() - 1; };
     addChildComponent (scopeTimeBox);
@@ -534,6 +549,26 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
                                   juce::dontSendNotification);
     scopeFilterBox.onChange = [this] { audioProcessor.settings.scopeFilter = scopeFilterBox.getSelectedId() - 1; };
     addChildComponent (scopeFilterBox);
+
+    scopeClipBox.addItem ("On (red border and highlight)", 1);
+    scopeClipBox.addItem ("Off", 2);
+    scopeClipBox.setSelectedId (s.scopeClip.load() != 0 ? 1 : 2, juce::dontSendNotification);
+    scopeClipBox.onChange = [this] { audioProcessor.settings.scopeClip = scopeClipBox.getSelectedId() == 1 ? 1 : 0; };
+    addChildComponent (scopeClipBox);
+
+    scopeGainSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    scopeGainSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
+    scopeGainSlider.setRange (-36.0, 36.0, 0.1);
+    scopeGainSlider.setTextValueSuffix (" dB");
+    scopeGainSlider.setDoubleClickReturnValue (true, -3.0);
+    scopeGainSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.25f));
+    scopeGainSlider.setColour (juce::Slider::trackColourId, juce::Colours::white.withAlpha (0.85f));
+    scopeGainSlider.setColour (juce::Slider::thumbColourId, juce::Colours::white);
+    scopeGainSlider.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white.withAlpha (0.85f));
+    scopeGainSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    scopeGainSlider.setValue ((double) s.scopeGainDb.load(), juce::dontSendNotification);
+    scopeGainSlider.onValueChange = [this] { audioProcessor.settings.scopeGainDb = (float) scopeGainSlider.getValue(); };
+    addChildComponent (scopeGainSlider);
 
     scopeOffsetSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     scopeOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
@@ -775,6 +810,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
 
     scopeTimeBox.setTooltip ("Length of the scope window: a time, or a note length that follows the tempo of your DAW");
     scopeFilterBox.setTooltip ("Low-pass filter without delay, to see only the bass of the signal");
+    scopeGainSlider.setTooltip ("Makes the picture bigger or smaller. It only changes what you see, never the sound (double-click: back to -3 dB)");
+    scopeClipBox.setTooltip ("Red marks where the sound goes above 0 dBFS (it would distort in a 16 or 24-bit export)");
     scopeOffsetSlider.setTooltip ("Moves the picture in time (only with beat sync), to line up the kick and the bass");
     scopeTriggerBox.setTooltip ("What keeps the picture still: the beat grid, a zero crossing, or nothing");
     swatchesScopeA.setTooltip ("Color of the input signal (the bass)");
@@ -908,6 +945,8 @@ void ParallaxEditor::syncControlsFromSettings()
     scopeTimeBox.setSelectedId (juce::jlimit (0, numScopeOptions - 1, s.scopeTime.load()) + 1, quiet);
     scopeFilterBox.setSelectedId (juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load()) + 1, quiet);
     scopeOffsetSlider.setValue ((double) s.scopeOffsetMs.load(), quiet);
+    scopeGainSlider.setValue ((double) s.scopeGainDb.load(), quiet);
+    scopeClipBox.setSelectedId (s.scopeClip.load() != 0 ? 1 : 2, quiet);
     enforceScopeColours();
 
     gonioStyleBox.setSelectedId (juce::jlimit (0, 1, s.gonioStyle.load()) + 1, quiet);
@@ -1099,7 +1138,7 @@ void ParallaxEditor::updatePanelVisibility()
     show ({ &spectroZoomBox, &colourMapBox, &swatchesCustom, &floorBox, &sharpnessBox, &boostBox, &fftBox, &speedBox, &rangeBox, &tiltBox },
           open && panelPage == 1);
 
-    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeOffsetSlider, &thicknessSlider, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
+    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &thicknessSlider, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
     show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
           open && panelPage == 3);
@@ -1449,6 +1488,14 @@ void ParallaxEditor::resized()
 
         label (col, 2, "Trigger (what keeps the picture still)");
         scopeTriggerBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (8);
+
+        label (col, 2, "Scope gain (picture only)");
+        scopeGainSlider.setBounds (col.removeFromTop (22));
+        col.removeFromTop (8);
+
+        label (col, 2, "Clip indicators (above 0 dBFS)");
+        scopeClipBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
         label (col, 2, "Scope offset (beat sync)");
@@ -1833,9 +1880,10 @@ void ParallaxEditor::updateScope()
         windowSeconds = quarters * 60.0 / bpm;
     }
 
+    const bool tooLong = windowSeconds * fs > (double) maxWindow;      // does not fit in the history
     const int windowSamples = juce::jlimit (64, maxWindow, (int) std::llround (windowSeconds * fs));
     const int triggerMode = juce::jlimit (0, 3, settings.scopeTrigger.load());      // 0 auto, 1 rising, 2 falling, 3 off
-    const bool beatSynced = (triggerMode == 0) && (option.milliseconds <= 0.0) && host.valid && host.playing && host.bpm > 1.0;
+    const bool beatSynced = (triggerMode == 0) && ! tooLong && (option.milliseconds <= 0.0) && host.valid && host.playing && host.bpm > 1.0;
     const bool sideActive = proc.isSidechainActive();
 
     int64_t startAbs = nowAbs - windowSamples;      // absolute index of the first sample of the window
@@ -2014,6 +2062,8 @@ void ParallaxEditor::updateScope()
     scopeSynced = beatSynced;
     scopeSideActive = sideActive;
     scopeLabel = option.label;
+    scopeLimited = tooLong;
+    scopeWindowSeconds = (double) windowSamples / fs;
     scopeFreeLabel = triggerMode == 1 ? "(free, rising 0)" : (triggerMode == 2 ? "(free, falling 0)" : (triggerMode == 3 ? "(free, no trigger)" : "(free)"));
 }
 
@@ -2803,19 +2853,78 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     g.setColour (juce::Colours::white.withAlpha (0.14f));
     g.drawRoundedRectangle (area, 8.0f, 1.0f);
 
-    // grid: centre line and +-0.5
+    // grid calibrated in dB: the centre line is silence, the other lines are real levels (dBFS) and follow the gain
     const float cy = area.getCentreY();
     const float half = area.getHeight() * 0.5f - 8.0f;
+    const float gainLinear = std::pow (10.0f, juce::jlimit (-36.0f, 36.0f, s.scopeGainDb.load()) / 20.0f);
 
-    g.setColour (juce::Colours::white.withAlpha (0.14f));
+    // vertical lines: the window split in four, with the time at each line
+    {
+        const double windowMs = scopeWindowSeconds * 1000.0;
+        auto timeText = [] (double ms)
+        {
+            if (ms >= 1000.0)  return juce::String (ms / 1000.0, 2) + " s";
+            if (ms >= 100.0)   return juce::String ((int) std::lround (ms)) + " ms";
+            return juce::String (ms, 1) + " ms";
+        };
+
+        g.setFont (9.0f);
+
+        for (int k = 1; k <= 4; ++k)
+        {
+            const float x = area.getX() + area.getWidth() * (float) k / 4.0f;
+
+            if (k < 4)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.06f));
+                g.drawVerticalLine ((int) x, area.getY() + 16.0f, area.getBottom());
+            }
+
+            g.setColour (juce::Colours::white.withAlpha (0.32f));
+            g.drawText (timeText (windowMs * (double) k / 4.0), juce::Rectangle<float> (x - 62.0f, area.getY() + 15.0f, 58.0f, 11.0f).toNearestInt(),
+                        juce::Justification::centredRight);
+        }
+    }
+
+    g.setColour (juce::Colours::white.withAlpha (0.16f));
     g.drawHorizontalLine ((int) cy, area.getX(), area.getRight());
-    g.setColour (juce::Colours::white.withAlpha (0.06f));
-    g.drawHorizontalLine ((int) (cy - half * 0.5f), area.getX(), area.getRight());
-    g.drawHorizontalLine ((int) (cy + half * 0.5f), area.getX(), area.getRight());
+
+    {
+        static constexpr float levelsDb[] = { 0.0f, -6.0f, -12.0f, -18.0f, -24.0f, -36.0f, -48.0f };
+        float lastLabelOffset = -100.0f;
+        g.setFont (9.0f);
+
+        for (const float db : levelsDb)
+        {
+            const float offset = std::pow (10.0f, db / 20.0f) * gainLinear * half;
+
+            if (offset > half + 0.5f || offset < 3.0f)
+                continue;
+
+            const bool full = (db == 0.0f);
+            g.setColour (juce::Colours::white.withAlpha (full ? 0.20f : 0.07f));
+            g.drawHorizontalLine ((int) (cy - offset), area.getX(), area.getRight());
+            g.drawHorizontalLine ((int) (cy + offset), area.getX(), area.getRight());
+
+            if (std::abs (lastLabelOffset - offset) >= 12.0f || lastLabelOffset < 0.0f)
+            {
+                lastLabelOffset = offset;
+                g.setColour (juce::Colours::white.withAlpha (0.38f));
+                const auto text = juce::String ((int) db);
+                g.drawText (text, juce::Rectangle<float> (area.getX() + 4.0f, cy - offset - 5.5f, 26.0f, 11.0f).toNearestInt(), juce::Justification::centredLeft);
+                g.drawText (text, juce::Rectangle<float> (area.getX() + 4.0f, cy + offset - 5.5f, 26.0f, 11.0f).toNearestInt(), juce::Justification::centredLeft);
+            }
+        }
+
+        g.setColour (juce::Colours::white.withAlpha (0.25f));
+        g.drawText ("dB", juce::Rectangle<float> (area.getRight() - 24.0f, cy - 5.5f, 20.0f, 11.0f).toNearestInt(), juce::Justification::centredRight);
+    }
 
     // title
     const int filterIndex = juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load());
-    const juce::String title = "SCOPE   " + scopeLabel + (scopeSynced ? juce::String ("  (beat sync)") : "  " + scopeFreeLabel)
+    const juce::String title = "SCOPE   " + scopeLabel + (scopeSynced ? juce::String ("  (beat sync)")
+                                                                     : (scopeLimited ? "  (too long for the history, showing the last " + juce::String (scopeWindowSeconds, 0) + " s)"
+                                                                                     : "  " + scopeFreeLabel))
                              + (filterIndex == 0 ? juce::String ("   real signal")
                                                  : "   low-pass " + juce::String ((int) ParallaxProcessor::scopeCutoffs[filterIndex]) + " Hz");
 
@@ -2862,7 +2971,9 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     };
     auto yFor = [&] (float v)
     {
-        return cy - juce::jlimit (-1.0f, 1.0f, v) * half;
+        // up to the very border of the card, so a signal above 0 dBFS is still drawn as a shape
+        const float limit = half + 7.0f;
+        return cy - juce::jlimit (-limit, limit, v * gainLinear * half);
     };
 
     // draws samples [i0, i1) as a line (few samples per pixel) or as a min/max band (many samples per pixel)
@@ -2928,6 +3039,48 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         drawTrace (scopeDataSide, colourSide);       // the kick goes underneath ...
 
     drawTrace (scopeData, colourInput);              // ... the bass on top
+
+    // clip indicators: the part above 0 dBFS in red, and the border of the card where it happens
+    if (s.scopeClip.load() != 0)
+    {
+        const juce::Colour red (0xffff3b3b);
+        const float yTop0 = yFor (1.0f), yBot0 = yFor (-1.0f);
+        const float dx = juce::jmax (1.0f, area.getWidth() / (float) (scopeCount - 1));
+        bool borderTop = false, borderBottom = false;
+
+        g.setColour (red.withAlpha (0.55f));
+
+        for (int i = 0; i < scopeCount; ++i)
+        {
+            const float v = scopeData[(size_t) i];
+
+            if (v > 1.0f)
+            {
+                const float y = yFor (v);
+                if (y < yTop0)
+                    g.fillRect (xFor (i) - dx * 0.5f, y, dx, yTop0 - y);
+
+                g.fillRect (xFor (i) - dx * 0.5f, area.getY() + 1.0f, dx, 2.0f);
+                borderTop = true;
+            }
+            else if (v < -1.0f)
+            {
+                const float y = yFor (v);
+                if (y > yBot0)
+                    g.fillRect (xFor (i) - dx * 0.5f, yBot0, dx, y - yBot0);
+
+                g.fillRect (xFor (i) - dx * 0.5f, area.getBottom() - 3.0f, dx, 2.0f);
+                borderBottom = true;
+            }
+        }
+
+        if (borderTop || borderBottom)
+        {
+            g.setColour (red);
+            g.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
+            g.drawText ("CLIP", area.toNearestInt().reduced (8, 4).removeFromBottom (14), juce::Justification::centredLeft);
+        }
+    }
 
     // position marker while the DAW plays
     if (scopeSynced && scopeFilled > 0 && scopeFilled < scopeCount)

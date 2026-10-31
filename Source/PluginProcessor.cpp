@@ -260,6 +260,8 @@ juce::XmlElement ParallaxProcessor::createSettingsXml() const
     xml.setAttribute ("scopeTime",            settings.scopeTime.load());
     xml.setAttribute ("scopeFilter",          settings.scopeFilter.load());
     xml.setAttribute ("scopeOffsetMs",        (double) settings.scopeOffsetMs.load());
+    xml.setAttribute ("scopeGainDb",          (double) settings.scopeGainDb.load());
+    xml.setAttribute ("scopeClip",            settings.scopeClip.load());
     xml.setAttribute ("scopeColour",          juce::Colour (settings.scopeColour.load()).toString());
     xml.setAttribute ("scopeColourSide",      juce::Colour (settings.scopeColourSide.load()).toString());
     xml.setAttribute ("gonioStyle",           settings.gonioStyle.load());
@@ -326,6 +328,8 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.scopeTime           = xml.getIntAttribute ("scopeTime", 10);
     settings.scopeFilter         = xml.getIntAttribute ("scopeFilter", 0);
     settings.scopeOffsetMs       = (float) xml.getDoubleAttribute ("scopeOffsetMs", 0.0);
+    settings.scopeGainDb         = (float) juce::jlimit (-36.0, 36.0, xml.getDoubleAttribute ("scopeGainDb", -3.0));
+    settings.scopeClip           = xml.getIntAttribute ("scopeClip", 1) != 0 ? 1 : 0;
     settings.scopeColour         = colourOf ("scopeColour", "ff35e0c2");
     settings.scopeColourSide     = colourOf ("scopeColourSide", "ffff9a3c");
     settings.gonioStyle          = xml.getIntAttribute ("gonioStyle", 0);

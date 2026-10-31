@@ -58,7 +58,7 @@ class ParallaxProcessor : public juce::AudioProcessor
 public:
     static constexpr int maxFftOrder = 14;                 // largest analysis: 2^14 = 16384 samples
     static constexpr int maxFftSize  = 1 << maxFftOrder;
-    static constexpr int scopeRingSize = 1 << 20;          // scope history: real samples, about 20 s
+    static constexpr int scopeRingSize = 1 << 21;          // scope history: real samples, about 43 s at 48 kHz
 
     // scope filter: 0 = off (the real signal), then low-pass cut-off frequencies (applied without delay)
     static constexpr int numScopeFilters = 6;
@@ -182,6 +182,8 @@ public:
         // scope
         std::atomic<int>      scopeTime       { 10 };           // index in the scope time list (10 = 1/4 note)
         std::atomic<int>      scopeFilter     { 0 };            // index in scopeCutoffs (0 = off, the real signal)
+        std::atomic<float>    scopeGainDb     { -3.0f };        // scope: display gain only (-36 ... +36 dB)
+        std::atomic<int>      scopeClip       { 1 };            // scope: red clip indicators (0 = off)
         std::atomic<float>    scopeOffsetMs   { 0.0f };         // scope: shifts the picture in time (beat sync), -100 ... +100 ms
         std::atomic<uint32_t> scopeColour     { 0xff35e0c2 };   // scope: input (bass)
         std::atomic<uint32_t> scopeColourSide { 0xffff9a3c };   // scope: sidechain (kick)

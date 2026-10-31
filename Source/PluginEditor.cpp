@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.15";
+    constexpr const char* pluginVersionText = "v0.9.16";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -1166,6 +1166,12 @@ juce::Colour ParallaxEditor::analyzerColour() const
     return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][0][0]) : juce::Colour (audioProcessor.settings.anaColour.load());
 }
 
+juce::Colour ParallaxEditor::analyzerAccentColour() const
+{
+    const int scheme = audioProcessor.settings.anaScheme.load();
+    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][0][1]) : analyzerColour();
+}
+
 juce::Colour ParallaxEditor::scopeInputColour() const
 {
     const int scheme = audioProcessor.settings.scopeScheme.load();
@@ -1926,7 +1932,7 @@ void ParallaxEditor::resized()
             gonioPersistBox.setBounds (row.removeFromTop (24));
         }
 
-        label (col, 3, "Goniometer colours");
+        label (col, 3, "GONIOMETER colours");
         gonioSchemeBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
@@ -1934,7 +1940,7 @@ void ParallaxEditor::resized()
         corrSpeedBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
-        label (col, 3, "Correlation colors");
+        label (col, 3, "CORRELATION METER colours");
         corrSchemeBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
@@ -3281,7 +3287,7 @@ void ParallaxEditor::updateGoniometer()
         };
 
         // the filled shape, with a glow that gets stronger towards the edge
-        juce::ColourGradient fill (colour.withAlpha (0.10f), cx, cy, colour.withAlpha (0.70f), cx, cy - radius, true);
+        juce::ColourGradient fill (colour.withAlpha (0.10f), cx, cy, accent.withAlpha (0.70f), cx, cy - radius, true);
         ig.setGradientFill (fill);
         ig.fillPath (shapePath (polarShown, true));
 
@@ -3291,19 +3297,20 @@ void ParallaxEditor::updateGoniometer()
 
         ig.setColour (colour.withAlpha (0.25f));
         ig.strokePath (shapePath (polarShown, false), juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        ig.setColour (colour.brighter (0.5f));
+        ig.setGradientFill (juce::ColourGradient (colour.brighter (0.5f), cx, cy, accent.brighter (0.4f), cx, cy - radius, true));
         ig.strokePath (shapePath (polarShown, false), juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         return;
     }
 
     // ------------------------------------------------------------ Lissajous and polar: the sound as a moving point
     int lastFlip = 0;
-    auto pointOf = [&] (int i, float& px, float& py, int& flip)
+    auto pointOf = [&] (int i, float& px, float& py, int& flip, float& rad)
     {
         const float l = bufL[(size_t) i], r = bufR[(size_t) i];
         float x = (r - l) * 0.5f * gain;                 // 0.5 = 0.7071 (rotation) / 1.4142 (the circle is the loudest possible signal)
         float y = (l + r) * 0.5f * gain;
         keepInCircle (x, y);
+        rad = juce::jlimit (0.0f, 1.0f, std::sqrt (x * x + y * y));
         flip = 0;
 
         if (view == 1 && y < 0.0f)                       // polar: the lower half is folded up
@@ -3330,9 +3337,9 @@ void ParallaxEditor::updateGoniometer()
 
         for (int i = 0; i < n; ++i)
         {
-            float px, py;
+            float px, py, rad;
             int flip;
-            pointOf (i, px, py, flip);
+            pointOf (i, px, py, flip, rad);
 
             if (i > 0 && flip == lastFlip)
             {
@@ -3363,20 +3370,28 @@ void ParallaxEditor::updateGoniometer()
             lastFlip = flip;
         }
 
-        // colours: black -> the colour -> bright
+        // colours: black -> the colour -> bright. The colour moves from the main colour (centre) to the second colour (edge)
         constexpr int lutSize = 1024;
         constexpr float densityMax = 3.0f;
-        static std::array<juce::PixelARGB, lutSize> lut;
-        const auto bright = colour.brighter (0.9f).interpolatedWith (juce::Colours::white, 0.35f);
+        static std::array<float, lutSize> lut;
 
         for (int i = 0; i < lutSize; ++i)
         {
             const float d = (float) i / (float) (lutSize - 1) * densityMax;
-            const float t = std::log (1.0f + d * 40.0f) / std::log (1.0f + densityMax * 40.0f);
-            const juce::Colour c = t < 0.55f ? gonioBackground.interpolatedWith (colour.withMultipliedBrightness (0.8f), t / 0.55f)
-                                             : colour.withMultipliedBrightness (0.8f).interpolatedWith (bright, (t - 0.55f) / 0.45f);
-            lut[(size_t) i] = juce::PixelARGB (255, c.getRed(), c.getGreen(), c.getBlue());
+            lut[(size_t) i] = std::log (1.0f + d * 40.0f) / std::log (1.0f + densityMax * 40.0f);
         }
+
+        constexpr int radialSteps = 64;
+        std::array<juce::Colour, radialSteps> radial;
+        for (int i = 0; i < radialSteps; ++i)
+            radial[(size_t) i] = colour.interpolatedWith (accent, (float) i / (float) (radialSteps - 1)).withMultipliedBrightness (0.85f);
+
+        std::vector<float> dx2 ((size_t) size);
+        for (int x = 0; x < size; ++x)
+            dx2[(size_t) x] = ((float) x - cx) * ((float) x - cx);
+
+        const float invRadius = 1.0f / radius;
+        const float bgR = (float) gonioBackground.getRed(), bgG = (float) gonioBackground.getGreen(), bgB = (float) gonioBackground.getBlue();
 
         juce::Image::BitmapData data (gonioImage, juce::Image::BitmapData::writeOnly);
 
@@ -3384,11 +3399,32 @@ void ParallaxEditor::updateGoniometer()
         {
             auto* line = reinterpret_cast<juce::PixelARGB*> (data.getLinePointer (y));
             const float* row = &gonioDensity[(size_t) (y * size)];
+            const float dy2 = ((float) y - cy) * ((float) y - cy);
 
             for (int x = 0; x < size; ++x)
             {
                 const int index = juce::jmin (lutSize - 1, (int) (row[x] * ((float) (lutSize - 1) / densityMax)));
-                line[x] = lut[(size_t) index];
+                const float t = lut[(size_t) index];
+
+                if (t <= 0.0005f)
+                {
+                    line[x] = juce::PixelARGB (255, gonioBackground.getRed(), gonioBackground.getGreen(), gonioBackground.getBlue());
+                    continue;
+                }
+
+                const float r = std::sqrt (dx2[(size_t) x] + dy2) * invRadius;
+                const auto base = radial[(size_t) juce::jlimit (0, radialSteps - 1, (int) (r * (float) (radialSteps - 1)))];
+                const float body = juce::jmin (1.0f, t / 0.55f);                       // dark -> the colour
+                const float hot = juce::jmax (0.0f, (t - 0.55f) / 0.45f);              // the colour -> bright
+                float rr = bgR + ((float) base.getRed()   - bgR) * body;
+                float gg = bgG + ((float) base.getGreen() - bgG) * body;
+                float bb = bgB + ((float) base.getBlue()  - bgB) * body;
+                rr += (255.0f - rr) * hot * 0.6f;
+                gg += (255.0f - gg) * hot * 0.6f;
+                bb += (255.0f - bb) * hot * 0.6f;
+                line[x] = juce::PixelARGB (255, (juce::uint8) juce::jlimit (0, 255, (int) rr),
+                                                (juce::uint8) juce::jlimit (0, 255, (int) gg),
+                                                (juce::uint8) juce::jlimit (0, 255, (int) bb));
             }
         }
 
@@ -3403,33 +3439,36 @@ void ParallaxEditor::updateGoniometer()
     const bool lines = (style == 1);
     float lastX = 0.0f, lastY = 0.0f;
 
-    // two passes: a soft halo, then a bright core
+    // two passes: a soft halo, then a bright core. The colour goes from the main colour (centre) to the second colour (edge)
     for (int pass = 0; pass < 2; ++pass)
     {
         const bool halo = (pass == 0);
-
-        if (lines)
-            ig.setColour ((halo ? colour : colour.brighter (0.35f)).withAlpha (halo ? 0.22f : 0.85f));
-        else
-            ig.setColour ((halo ? colour : colour.brighter (0.35f)).withAlpha (halo ? 0.28f : 0.95f));
+        float lastRad = 0.0f;
 
         for (int i = 0; i < n; ++i)
         {
-            float px, py;
+            float px, py, rad;
             int flip;
-            pointOf (i, px, py, flip);
+            pointOf (i, px, py, flip, rad);
+
+            const auto base = colour.interpolatedWith (accent, lines ? 0.5f * (rad + lastRad) : rad);
+            const auto shown = halo ? base : base.brighter (0.35f);
 
             if (lines)
             {
+                ig.setColour (shown.withAlpha (halo ? 0.22f : 0.85f));
+
                 if (i > 0 && flip == lastFlip)
                     ig.drawLine (lastX, lastY, px, py, halo ? 3.0f : 1.3f);
 
                 lastX = px;
                 lastY = py;
                 lastFlip = flip;
+                lastRad = rad;
             }
             else
             {
+                ig.setColour (shown.withAlpha (halo ? 0.28f : 0.95f));
                 const float size = halo ? 4.2f : 2.1f;
                 ig.fillEllipse (px - size * 0.5f, py - size * 0.5f, size, size);
             }
@@ -4069,6 +4108,8 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     // one lane: the dB grid, the time labels (top lane only), the traces and the clip marks
     auto drawLane = [&] (juce::Rectangle<float> lane, bool withTimeLabels, const char* tag, const std::vector<Trace>& traces)
     {
+        // without a sidechain the wave uses both colours of the scheme: first colour near the zero line, second colour at the peaks
+        const bool ampGradient = ! tinted && ! scopeSideActive && mode != 4 && colourSide.getARGB() != colourInput.getARGB();
         const float cy = lane.getCentreY();
         // the numbers live in a strip on the left; the picture is drawn to the right of it, never over the numbers
         const auto plot = lane.withTrimmedLeft (30.0f);
@@ -4164,6 +4205,21 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         };
 
         // draws samples [i0, i1) as a line (few samples per pixel) or as a min/max band (many samples per pixel)
+        auto fillFor = [&] (juce::Colour c, float alphaMul)
+        {
+            if (ampGradient && c.withAlpha (1.0f) == colourInput.withAlpha (1.0f))
+            {
+                const float a = c.getFloatAlpha() * alphaMul;
+                juce::ColourGradient gr (colourSide.withAlpha (a), 0.0f, cy - half, colourSide.withAlpha (a), 0.0f, cy + half, false);
+                gr.addColour (0.5, colourInput.withAlpha (a));
+                g.setGradientFill (gr);
+            }
+            else
+            {
+                g.setColour (c.withMultipliedAlpha (alphaMul));
+            }
+        };
+
         auto drawRange = [&] (const ScopeBuffer& data, int i0, int i1, juce::Colour colour, const Tint* tint)
         {
             if (i1 - i0 < 2)
@@ -4173,7 +4229,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
             auto columnOf = [&] (int i) { return juce::jmin (scopeTintCols - 1, (int) ((int64_t) i * scopeTintCols / juce::jmax (1, scopeCount))); };
             auto colourOfColumn = [&] (int col) { return tint != nullptr ? juce::Colour ((*tint)[(size_t) col]).withAlpha (alpha) : colour; };
 
-            g.setColour (colour);
+            fillFor (colour, 1.0f);
 
             if (plot.getWidth() / (float) scopeCount >= 0.5f)
             {
@@ -4185,17 +4241,17 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
                     if (glow > 0.0f)
                     {
-                        g.setColour (c.withMultipliedAlpha (0.10f * glow));
+                        fillFor (c, 0.10f * glow);
                         g.strokePath (p, juce::PathStrokeType (thickness * 9.0f, curved, rounded));
-                        g.setColour (c.withMultipliedAlpha (0.18f * glow));
+                        fillFor (c, 0.18f * glow);
                         g.strokePath (p, juce::PathStrokeType (thickness * 5.5f, curved, rounded));
-                        g.setColour (c.withMultipliedAlpha (0.30f * glow));
+                        fillFor (c, 0.30f * glow);
                         g.strokePath (p, juce::PathStrokeType (thickness * 2.8f, curved, rounded));
                     }
 
-                    g.setColour (c.withMultipliedAlpha (0.16f));
+                    fillFor (c, 0.16f);
                     g.strokePath (p, juce::PathStrokeType (thickness * 3.4f, curved, rounded));
-                    g.setColour (c);
+                    fillFor (c, 1.0f);
                     g.strokePath (p, juce::PathStrokeType (thickness, curved, rounded));
                 };
 
@@ -4734,6 +4790,7 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
     const auto& s = audioProcessor.settings;
     const float displayMinDb = rangeTable[juce::jlimit (0, 2, s.range.load())];
     const juce::Colour colour = analyzerColour();
+    const juce::Colour accentColour = analyzerAccentColour();
 
     auto xForFreq = [&] (float f)
     {
@@ -4793,8 +4850,12 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
             fill.lineTo (firstX, plot.getBottom());
             fill.closeSubPath();
 
-            g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.50f), 0.0f, plot.getY(),
-                                                     colour.withAlpha (0.03f), 0.0f, plot.getBottom(), false));
+            // colour across the frequencies (low = first colour, high = second colour), fading out towards the bottom
+            g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.55f), plot.getX(), 0.0f,
+                                                     accentColour.withAlpha (0.55f), plot.getRight(), 0.0f, false));
+            g.fillPath (fill);
+            g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.0f), 0.0f, plot.getY(),
+                                                     juce::Colours::black.withAlpha (0.94f), 0.0f, plot.getBottom(), false));
             g.fillPath (fill);
         }
 
@@ -4909,9 +4970,9 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
 
         const float thickness = juce::jmax (1.2f, s.lineThickness.load());
 
-        g.setColour (colour.withAlpha (0.16f));
+        g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.16f), plot.getX(), 0.0f, accentColour.withAlpha (0.16f), plot.getRight(), 0.0f, false));
         g.strokePath (line, juce::PathStrokeType (thickness * 3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (colour);
+        g.setGradientFill (juce::ColourGradient (colour, plot.getX(), 0.0f, accentColour, plot.getRight(), 0.0f, false));
         g.strokePath (line, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // hover: cursor line and a dot on the curve

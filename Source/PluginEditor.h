@@ -433,6 +433,7 @@ private:
 
     // colours of the analyzer, the scope and the goniometer: a scheme, or the custom colours
     juce::Colour analyzerColour() const;
+    juce::Colour analyzerAccentColour() const;
     juce::Colour scopeInputColour() const;
     juce::Colour scopeSideColour() const;
     juce::Colour gonioMainColour() const;

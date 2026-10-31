@@ -228,7 +228,7 @@ public:
         std::atomic<int>      gonioPersist    { 1 };            // 0 short, 1 medium, 2 long trail
         std::atomic<int>      gonioScheme     { 0 };            // 0 classic, 1 neon, 2 sunset, 3 mono, 4 custom
         std::atomic<int>      anaScheme       { 0 };
-        std::atomic<int>      scopeScheme     { 0 };
+        std::atomic<int>      scopeScheme     { 4 };
         std::atomic<int>      gonioGain       { 4 };            // 0..3 = 0, +6, +12, +18 dB
         std::atomic<uint32_t> gonioColour     { 0xff3aa0ff };
         std::atomic<int>      corrSpeed       { 1 };            // 0 = fast, 1 = medium, 2 = slow

@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.13";
+    constexpr const char* pluginVersionText = "v0.9.14";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -106,6 +106,15 @@ namespace
         const double value = text.getDoubleValue();
         return kilo ? value * 1000.0 : value;
     }
+
+    // colour schemes (Classic, Neon, Sunset, Mono): [scheme][tool: analyzer, scope, goniometer][main, second colour]
+    constexpr juce::uint32 schemeTable[4][3][2] =
+    {
+        { { 0xff35e0c2, 0xff35e0c2 }, { 0xff35e0c2, 0xffff9a3c }, { 0xff3aa0ff, 0xff35e0c2 } },     // classic
+        { { 0xff3ad0ff, 0xffff4fb8 }, { 0xff3ad0ff, 0xffff4fb8 }, { 0xff3ad0ff, 0xffff4fb8 } },     // neon
+        { { 0xffff9a3c, 0xff8a5cff }, { 0xffff9a3c, 0xff8a5cff }, { 0xffff9a3c, 0xff8a5cff } },     // sunset
+        { { 0xffe8e8e8, 0xff8a8a8a }, { 0xffe8e8e8, 0xff8a8a8a }, { 0xffffffff, 0xff8a8a8a } }      // mono
+    };
 
     constexpr float phaseColumnWidth = 270.0f;
     constexpr float loudnessColumnWidth = 250.0f;
@@ -692,9 +701,20 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     };
     addChildComponent (scopeOffsetSlider);
 
+    scopeSchemeBox.addItem ("Classic", 1);
+    scopeSchemeBox.addItem ("Neon (cyan - pink)", 2);
+    scopeSchemeBox.addItem ("Sunset (orange - purple)", 3);
+    scopeSchemeBox.addItem ("Mono (white - grey)", 4);
+    scopeSchemeBox.addItem ("Custom", 5);
+    scopeSchemeBox.setSelectedId (juce::jlimit (0, 4, s.scopeScheme.load()) + 1, juce::dontSendNotification);
+    scopeSchemeBox.onChange = [this] { audioProcessor.settings.scopeScheme = scopeSchemeBox.getSelectedId() - 1; scopeTintValid = false; };
+    addChildComponent (scopeSchemeBox);
+
     swatchesScopeA.onPick = [this] (juce::Colour c)
     {
         audioProcessor.settings.scopeColour = c.getARGB();
+        audioProcessor.settings.scopeScheme = 4;
+        scopeSchemeBox.setSelectedId (5, juce::dontSendNotification);
         enforceScopeColours();
     };
     addChildComponent (swatchesScopeA);
@@ -702,6 +722,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     swatchesScopeB.onPick = [this] (juce::Colour c)
     {
         audioProcessor.settings.scopeColourSide = c.getARGB();
+        audioProcessor.settings.scopeScheme = 4;
+        scopeSchemeBox.setSelectedId (5, juce::dontSendNotification);
         enforceScopeColours();
     };
     addChildComponent (swatchesScopeB);
@@ -709,9 +731,34 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     // ---- Phase page: goniometer and correlation meter
     gonioStyleBox.addItem ("Dots", 1);
     gonioStyleBox.addItem ("Lines", 2);
-    gonioStyleBox.setSelectedId (juce::jlimit (0, 1, s.gonioStyle.load()) + 1, juce::dontSendNotification);
+    gonioStyleBox.addItem ("Density (glow)", 3);
+    gonioStyleBox.setSelectedId (juce::jlimit (0, 2, s.gonioStyle.load()) + 1, juce::dontSendNotification);
     gonioStyleBox.onChange = [this] { audioProcessor.settings.gonioStyle = gonioStyleBox.getSelectedId() - 1; };
     addChildComponent (gonioStyleBox);
+
+    gonioViewBox.addItem ("Lissajous", 1);
+    gonioViewBox.addItem ("Polar (half circle)", 2);
+    gonioViewBox.addItem ("Polar level (shape)", 3);
+    gonioViewBox.setSelectedId (juce::jlimit (0, 2, s.gonioView.load()) + 1, juce::dontSendNotification);
+    gonioViewBox.onChange = [this] { audioProcessor.settings.gonioView = gonioViewBox.getSelectedId() - 1; };
+    addChildComponent (gonioViewBox);
+
+    gonioPersistBox.addItem ("Short", 1);
+    gonioPersistBox.addItem ("Medium", 2);
+    gonioPersistBox.addItem ("Long", 3);
+    gonioPersistBox.setSelectedId (juce::jlimit (0, 2, s.gonioPersist.load()) + 1, juce::dontSendNotification);
+    gonioPersistBox.onChange = [this] { audioProcessor.settings.gonioPersist = gonioPersistBox.getSelectedId() - 1; };
+    addChildComponent (gonioPersistBox);
+
+    gonioSchemeBox.addItem ("Classic", 1);
+    gonioSchemeBox.addItem ("Neon (cyan - pink)", 2);
+    gonioSchemeBox.addItem ("Sunset (orange - purple)", 3);
+    gonioSchemeBox.addItem ("Mono (white - grey)", 4);
+    gonioSchemeBox.addItem ("Custom", 5);
+    gonioSchemeBox.setSelectedId (juce::jlimit (0, 4, s.gonioScheme.load()) + 1, juce::dontSendNotification);
+    gonioSchemeBox.onChange = [this] { audioProcessor.settings.gonioScheme = gonioSchemeBox.getSelectedId() - 1; };
+    addChildComponent (gonioSchemeBox);
+
 
     gonioGainBox.addItem ("0 dB", 1);
     gonioGainBox.addItem ("+6 dB", 2);
@@ -723,7 +770,12 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addChildComponent (gonioGainBox);
 
     swatchesGonio.setSelectedFromColour (juce::Colour (s.gonioColour.load()));
-    swatchesGonio.onPick = [this] (juce::Colour c) { audioProcessor.settings.gonioColour = c.getARGB(); };
+    swatchesGonio.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.gonioColour = c.getARGB();
+        audioProcessor.settings.gonioScheme = 4;
+        gonioSchemeBox.setSelectedId (5, juce::dontSendNotification);
+    };
     addChildComponent (swatchesGonio);
 
     corrSpeedBox.addItem ("Fast (0.1 s)", 1);
@@ -814,7 +866,20 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     anaRefDb.fill (floorDb);
 
     swatchesAna.setSelectedFromColour (juce::Colour (s.anaColour.load()));
-    swatchesAna.onPick = [this] (juce::Colour c) { audioProcessor.settings.anaColour = c.getARGB(); };
+    anaSchemeBox.addItem ("Classic", 1);
+    anaSchemeBox.addItem ("Neon (cyan - pink)", 2);
+    anaSchemeBox.addItem ("Sunset (orange - purple)", 3);
+    anaSchemeBox.addItem ("Mono (white - grey)", 4);
+    anaSchemeBox.addItem ("Custom", 5);
+    anaSchemeBox.setSelectedId (juce::jlimit (0, 4, s.anaScheme.load()) + 1, juce::dontSendNotification);
+    anaSchemeBox.onChange = [this] { audioProcessor.settings.anaScheme = anaSchemeBox.getSelectedId() - 1; };
+    addChildComponent (anaSchemeBox);
+    swatchesAna.onPick = [this] (juce::Colour c)
+    {
+        audioProcessor.settings.anaColour = c.getARGB();
+        audioProcessor.settings.anaScheme = 4;
+        anaSchemeBox.setSelectedId (5, juce::dontSendNotification);
+    };
     addChildComponent (swatchesAna);
 
     anaSmoothDb.fill (floorDb);
@@ -1030,6 +1095,11 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     gonioGainBox.setTooltip ("Zooms the goniometer, useful for quiet signals");
     swatchesGonio.setTooltip ("Color of the goniometer");
     corrSpeedBox.setTooltip ("How fast the correlation meter reacts");
+    gonioViewBox.setTooltip ("Lissajous: the classic goniometer. Polar: the same picture folded into a half circle. Polar level: a shape that shows how much sound comes from each direction");
+    gonioPersistBox.setTooltip ("How long the trail of the sound stays on the screen");
+    gonioSchemeBox.setTooltip ("Colors of the goniometer: pick a scheme, or Custom to choose your own");
+    anaSchemeBox.setTooltip ("Colors of the spectrum analyzer: pick a scheme, or Custom to choose your own");
+    scopeSchemeBox.setTooltip ("Colors of the scope: pick a scheme, or Custom to choose your own");
     corrSchemeBox.setTooltip ("Colors of the correlation meter and its graph");
     swatchesCorrNeg.setTooltip ("Color for a signal out of phase (negative correlation)");
     swatchesCorrPos.setTooltip ("Color for a signal in phase (positive correlation)");
@@ -1092,6 +1162,36 @@ void ParallaxEditor::rebuildFft (int newSize)
 
 // The two scope colours (input and sidechain) can never be the same. A colour that is not
 // allowed is crossed out in the swatches, and changed automatically if needed.
+juce::Colour ParallaxEditor::analyzerColour() const
+{
+    const int scheme = audioProcessor.settings.anaScheme.load();
+    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][0][0]) : juce::Colour (audioProcessor.settings.anaColour.load());
+}
+
+juce::Colour ParallaxEditor::scopeInputColour() const
+{
+    const int scheme = audioProcessor.settings.scopeScheme.load();
+    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][1][0]) : juce::Colour (audioProcessor.settings.scopeColour.load());
+}
+
+juce::Colour ParallaxEditor::scopeSideColour() const
+{
+    const int scheme = audioProcessor.settings.scopeScheme.load();
+    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][1][1]) : juce::Colour (audioProcessor.settings.scopeColourSide.load());
+}
+
+juce::Colour ParallaxEditor::gonioMainColour() const
+{
+    const int scheme = audioProcessor.settings.gonioScheme.load();
+    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][2][0]) : juce::Colour (audioProcessor.settings.gonioColour.load());
+}
+
+juce::Colour ParallaxEditor::gonioAccentColour() const
+{
+    const int scheme = audioProcessor.settings.gonioScheme.load();
+    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][2][1]) : gonioMainColour().brighter (0.6f);
+}
+
 void ParallaxEditor::enforceScopeColours()
 {
     auto& s = audioProcessor.settings;
@@ -1164,7 +1264,12 @@ void ParallaxEditor::syncControlsFromSettings()
     scopeClipBox.setSelectedId (s.scopeClip.load() != 0 ? 1 : 2, quiet);
     enforceScopeColours();
 
-    gonioStyleBox.setSelectedId (juce::jlimit (0, 1, s.gonioStyle.load()) + 1, quiet);
+    gonioStyleBox.setSelectedId (juce::jlimit (0, 2, s.gonioStyle.load()) + 1, quiet);
+    gonioViewBox.setSelectedId (juce::jlimit (0, 2, s.gonioView.load()) + 1, quiet);
+    gonioPersistBox.setSelectedId (juce::jlimit (0, 2, s.gonioPersist.load()) + 1, quiet);
+    gonioSchemeBox.setSelectedId (juce::jlimit (0, 4, s.gonioScheme.load()) + 1, quiet);
+    anaSchemeBox.setSelectedId (juce::jlimit (0, 4, s.anaScheme.load()) + 1, quiet);
+    scopeSchemeBox.setSelectedId (juce::jlimit (0, 4, s.scopeScheme.load()) + 1, quiet);
     gonioGainBox.setSelectedId (juce::jlimit (0, 4, s.gonioGain.load()) + 1, quiet);
     swatchesGonio.setSelectedFromColour (juce::Colour (s.gonioColour.load()));
     corrSpeedBox.setSelectedId (juce::jlimit (0, 2, s.corrSpeed.load()) + 1, quiet);
@@ -1203,14 +1308,16 @@ namespace
         { "Default", {} },
         { "Insight", { { "colourMap", "9" }, { "background", "1" }, { "sharpness", "2" }, { "colourBoost", "2" } } },
         { "Neon Night", { { "colourMap", "3" }, { "background", "2" }, { "anaColour", "ff3ad0ff" }, { "scopeColour", "ff3ad0ff" },
-                          { "scopeColourSide", "ffff4fb8" }, { "gonioColour", "ff3ad0ff" }, { "corrScheme", "1" }, { "loudScheme", "1" } } },
+                          { "scopeColourSide", "ffff4fb8" }, { "gonioColour", "ff3ad0ff" }, { "corrScheme", "1" }, { "loudScheme", "1" },
+                          { "anaScheme", "1" }, { "scopeScheme", "1" }, { "gonioScheme", "1" } } },
         { "Sunset", { { "colourMap", "1" }, { "background", "3" }, { "anaColour", "ffff9a3c" }, { "scopeColour", "ffff9a3c" },
-                      { "scopeColourSide", "ff8a5cff" }, { "gonioColour", "ffff9a3c" }, { "corrScheme", "2" }, { "loudScheme", "2" } } },
+                      { "scopeColourSide", "ff8a5cff" }, { "gonioColour", "ffff9a3c" }, { "corrScheme", "2" }, { "loudScheme", "2" },
+                      { "anaScheme", "2" }, { "scopeScheme", "2" }, { "gonioScheme", "2" } } },
         { "Clean Mono", { { "colourMap", "7" }, { "background", "1" }, { "anaColour", "ffffffff" }, { "scopeColour", "ffe8e8e8" },
                           { "scopeColourSide", "ff8a8a8a" }, { "gonioColour", "ffffffff" }, { "corrScheme", "3" },
                           { "corrColourNeg", "ff9a9a9a" }, { "corrColourPos", "ffffffff" }, { "loudScheme", "3" },
                           { "loudColourLow", "ff6a6a6a" }, { "loudColourTarget", "ffffffff" }, { "loudColourOver", "ffff4d4d" },
-                          { "signatureColourMode", "1" } } },
+                          { "signatureColourMode", "1" }, { "anaScheme", "3" }, { "scopeScheme", "3" }, { "gonioScheme", "3" } } },
         { "Mastering", { { "fftSizeIndex", "2" }, { "anaSmoothing", "2" }, { "range", "1" }, { "speed", "0" },
                          { "loudTarget", "3" }, { "loudRange", "1" } } },
         { "Kick and Bass", { { "fftSizeIndex", "3" }, { "anaSmoothing", "1" }, { "spectroZoom", "1" }, { "scopeTime", "8" }, { "speed", "1" } } }
@@ -1364,12 +1471,12 @@ void ParallaxEditor::updatePanelVisibility()
           open && panelPage == 1);
 
     show ({ &scopeToneSlider, &scopeToneCyclesBox }, open && panelPage == 2 && toneSelected());
-    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSaveImageButton, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
+    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSchemeBox, &scopeSaveImageButton, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
-    show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
+    show ({ &gonioStyleBox, &gonioGainBox, &gonioViewBox, &gonioPersistBox, &gonioSchemeBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
           open && panelPage == 3);
 
-    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton, &anaSlopeBox, &anaAverageBox, &anaAvgResetButton, &anaSourceBox }, open && panelPage == 4);
+    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &anaSchemeBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton, &anaSlopeBox, &anaAverageBox, &anaAvgResetButton, &anaSourceBox }, open && panelPage == 4);
 
     show ({ &loudTargetBox, &loudRangeBox, &loudSchemeBox, &swatchesLoudLow, &swatchesLoudTarget, &swatchesLoudOver },
           open && panelPage == 5);
@@ -1784,11 +1891,12 @@ void ParallaxEditor::resized()
 
             label (left, 2, "Colour of the wave");
             scopeColourModeBox.setBounds (left.removeFromTop (24));
-            label (row, 2, "Picture");
-            scopeSaveImageButton.setBounds (row.removeFromTop (24));
+            label (row, 2, "Colour scheme");
+            scopeSchemeBox.setBounds (row.removeFromTop (24));
         }
 
-        label (col, 2, "Scope colors (input / sidechain)");
+        scopeSaveImageButton.setBounds (col.getRight() - 92, col.getY() - 1, 92, 18);
+        label (col, 2, "Custom colours (input / sidechain)");
         swatchesScopeA.setBounds (col.removeFromTop (24));
         col.removeFromTop (4);
         swatchesScopeB.setBounds (col.removeFromTop (24));
@@ -1802,15 +1910,31 @@ void ParallaxEditor::resized()
     {
         auto col = inner;
 
-        label (col, 3, "Goniometer style");
-        gonioStyleBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
+        {
+            auto row = col.removeFromTop (16 + 24 + 8);
+            auto left = row.removeFromLeft (row.getWidth() / 2 - 4);
+            row.removeFromLeft (8);
 
-        label (col, 3, "Goniometer gain");
-        gonioGainBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
+            label (left, 3, "Goniometer view");
+            gonioViewBox.setBounds (left.removeFromTop (24));
+            label (row, 3, "Style");
+            gonioStyleBox.setBounds (row.removeFromTop (24));
+        }
 
-        label (col, 3, "Goniometer color");
+        {
+            auto row = col.removeFromTop (16 + 24 + 8);
+            auto left = row.removeFromLeft (row.getWidth() / 2 - 4);
+            row.removeFromLeft (8);
+
+            label (left, 3, "Gain");
+            gonioGainBox.setBounds (left.removeFromTop (24));
+            label (row, 3, "Trail");
+            gonioPersistBox.setBounds (row.removeFromTop (24));
+        }
+
+        label (col, 3, "Goniometer colours");
+        gonioSchemeBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (4);
         swatchesGonio.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
@@ -1841,13 +1965,16 @@ void ParallaxEditor::resized()
         anaSmoothBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
-        label (col, 4, "Peak line");
-        anaPeakBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
+        {
+            auto row = col.removeFromTop (16 + 24 + 8);
+            auto left = row.removeFromLeft (row.getWidth() / 2 - 4);
+            row.removeFromLeft (8);
 
-        label (col, 4, "Under the curve");
-        anaFillBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
+            label (left, 4, "Peak line");
+            anaPeakBox.setBounds (left.removeFromTop (24));
+            label (row, 4, "Under the curve");
+            anaFillBox.setBounds (row.removeFromTop (24));
+        }
 
         label (col, 4, "Slope (compensation, pivot at 1 kHz)");
         anaSlopeBox.setBounds (col.removeFromTop (24));
@@ -1863,7 +1990,9 @@ void ParallaxEditor::resized()
         thicknessSliderB.setBounds (col.removeFromTop (18));
         col.removeFromTop (8);
 
-        label (col, 4, "Curve color");
+        label (col, 4, "Curve colours");
+        anaSchemeBox.setBounds (col.removeFromTop (24));
+        col.removeFromTop (4);
         swatchesAna.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
@@ -2711,7 +2840,7 @@ void ParallaxEditor::updateScope()
                 for (int st = 0; st < 2; ++st)
                     designLowpassBiquad (lp[k][st], fs, juce::jmin (edges[k], nyquistLimit), 0.70710678);
 
-            const auto fallback = juce::Colour (settings.scopeColour.load());
+            const auto fallback = scopeInputColour();
             juce::Colour previous = fallback;
 
             for (int col = 0; col < scopeTintCols; ++col)
@@ -2976,27 +3105,94 @@ void ParallaxEditor::updateAnalyzer()
 
 // Goniometer: every sample is a dot. Vertical = what is the same in both channels (mono / mid),
 // horizontal = what is different (side). The picture fades slowly, like a phosphor screen.
+namespace
+{
+    // where the middle of the goniometer circle is, inside the square picture (view 0 = full circle, 1 and 2 = half circle)
+    void gonioGeometry (int view, float size, float& cx, float& cy, float& radius)
+    {
+        radius = size * 0.5f - 8.0f;
+        cx = size * 0.5f;
+        cy = view == 0 ? size * 0.5f : size * 0.5f + radius * 0.5f;
+    }
+
+    // keeps a point inside the circle (a soft knee near the edge): the sound never leaves the picture
+    void keepInCircle (float& x, float& y)
+    {
+        const float r = std::sqrt (x * x + y * y);
+        constexpr float knee = 0.92f;
+
+        if (r > knee)
+        {
+            const float limited = knee + (1.0f - knee) * std::tanh ((r - knee) / (1.0f - knee));
+            x *= limited / r;
+            y *= limited / r;
+        }
+    }
+}
+
 void ParallaxEditor::updateGoniometer()
 {
     const auto& s = audioProcessor.settings;
 
+    const int view = juce::jlimit (0, 2, s.gonioView.load());
+    const int style = juce::jlimit (0, 2, s.gonioStyle.load());      // 0 dots, 1 lines, 2 density
+    const int persist = juce::jlimit (0, 2, s.gonioPersist.load());
+
     if (gonioImage.isNull())
     {
-        gonioImage = juce::Image (juce::Image::ARGB, gonioSize, gonioSize, false);
+        gonioImage = juce::Image (juce::Image::ARGB, gonioSize, gonioSize, false, juce::SoftwareImageType());
         juce::Graphics ig (gonioImage);
         ig.fillAll (gonioBackground);
+    }
+
+    if (gonioDensity.size() != (size_t) (gonioSize * gonioSize))
+        gonioDensity.assign ((size_t) (gonioSize * gonioSize), 0.0f);
+
+    // a different view or style: start with a clean picture
+    if (view != lastGonioView || style != lastGonioStyle)
+    {
+        juce::Graphics ig (gonioImage);
+        ig.fillAll (gonioBackground);
+        std::fill (gonioDensity.begin(), gonioDensity.end(), 0.0f);
+        polarShown.fill (0.0f);
+        polarPeak.fill (0.0f);
+        lastGonioView = view;
+        lastGonioStyle = style;
     }
 
     const int n = 2048;
     audioProcessor.copyLatestSamples (bufL.data(), 0, n);
     audioProcessor.copyLatestSamples (bufR.data(), 1, n);
 
-    juce::Graphics ig (gonioImage);
+    constexpr float k = 0.70710678f;
 
-    ig.setColour (gonioBackground.withAlpha (0.20f));      // fade the previous frame
-    ig.fillAll();
+    // what the sound does: how far it reaches, and the stereo width and balance (shown above the picture)
+    float peakRadius = 0.0f;
+    double energyL = 0.0, energyR = 0.0, energyMid = 0.0, energySide = 0.0;
 
-    // gain: a fixed value, or "Auto": the picture always uses most of the circle (moves slowly, so it does not pump)
+    for (int i = 0; i < n; ++i)
+    {
+        const float l = bufL[(size_t) i], r = bufR[(size_t) i];
+        const float u = (r - l) * k, v = (l + r) * k;
+        peakRadius = std::max (peakRadius, std::sqrt (u * u + v * v));
+        energyL += (double) l * l;
+        energyR += (double) r * r;
+        energyMid += (double) v * v;
+        energySide += (double) u * u;
+    }
+
+    gonioHasSignal = peakRadius > 1.0e-4f;
+
+    if (gonioHasSignal)
+    {
+        const float width = (float) (100.0 * energySide / juce::jmax (1.0e-12, energyMid + energySide));
+        gonioWidthShown += (width - gonioWidthShown) * 0.15f;
+        gonioBalanceDb += ((float) (10.0 * std::log10 (juce::jmax (1.0e-12, energyR) / juce::jmax (1.0e-12, energyL))) - gonioBalanceDb) * 0.15f;
+        const float angle = (float) (std::atan2 (std::sqrt (energyR), std::sqrt (energyL)) - juce::MathConstants<double>::pi * 0.25);
+        gonioBalanceAngle += (angle - gonioBalanceAngle) * 0.15f;
+    }
+
+    // gain: a fixed value, or "Auto": the picture uses most of the circle (moves slowly, so it does not pump)
     const int gainIndex = juce::jlimit (0, 4, s.gonioGain.load());
     float gain;
 
@@ -3006,34 +3202,226 @@ void ParallaxEditor::updateGoniometer()
     }
     else
     {
-        float peak = 0.0f;
-
-        for (int i = 0; i < n; ++i)
-        {
-            const float x = std::abs (bufR[(size_t) i] - bufL[(size_t) i]) * 0.70710678f;
-            const float y = std::abs (bufL[(size_t) i] + bufR[(size_t) i]) * 0.70710678f;
-            peak = std::max (peak, std::max (x, y));
-        }
-
-        const float wanted = peak > 1.0e-4f ? juce::jlimit (1.0f, 60.0f, 0.85f / peak) : gonioAutoGain;
+        // the circle stands for the loudest possible signal (both sides at full scale = radius 1.41)
+        const float wanted = gonioHasSignal ? juce::jlimit (1.0f, 60.0f, 0.85f * 1.41421356f / peakRadius) : gonioAutoGain;
         gonioAutoGain += (wanted - gonioAutoGain) * (wanted < gonioAutoGain ? 0.35f : 0.04f);     // down fast, up slowly
         gain = gonioAutoGain;
     }
 
-    const float centre = (float) gonioSize * 0.5f;
-    const float radius = centre - 8.0f;
-    const bool lines = (s.gonioStyle.load() == 1);
-    const juce::Colour colour (s.gonioColour.load());
+    float cx, cy, radius;
+    gonioGeometry (view, (float) gonioSize, cx, cy, radius);
 
-    float lastX = 0.0f, lastY = 0.0f;
+    const juce::Colour colour = gonioMainColour();
+    const juce::Colour accent = gonioAccentColour();
+    juce::Graphics ig (gonioImage);
 
-    auto pointOf = [&] (int i, float& px, float& py)
+    // ------------------------------------------------------------ polar level: the shape of the stereo image
+    if (view == 2)
     {
-        const float l = bufL[(size_t) i];
-        const float r = bufR[(size_t) i];
-        px = centre + juce::jlimit (-1.2f, 1.2f, (r - l) * 0.70710678f * gain) * radius;
-        py = centre - juce::jlimit (-1.2f, 1.2f, (l + r) * 0.70710678f * gain) * radius;
+        std::array<float, polarBins> power {};
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float l = bufL[(size_t) i], r = bufR[(size_t) i];
+            float u = (r - l) * k, v = (l + r) * k;
+
+            if (v < 0.0f)
+            {
+                u = -u;
+                v = -v;
+            }
+
+            const float angle = std::atan2 (u, v);                       // -90 (side) ... 0 (mono) ... +90 (side)
+            const int bin = juce::jlimit (0, polarBins - 1, (int) ((angle + juce::MathConstants<float>::halfPi) / juce::MathConstants<float>::pi * (float) polarBins));
+            power[(size_t) bin] += (u * u + v * v) / (float) n;
+        }
+
+        // smooth over the neighbours (a clean shape instead of spikes)
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            auto copy = power;
+            for (int b = 0; b < polarBins; ++b)
+                power[(size_t) b] = 0.25f * copy[(size_t) juce::jmax (0, b - 1)] + 0.5f * copy[(size_t) b] + 0.25f * copy[(size_t) juce::jmin (polarBins - 1, b + 1)];
+        }
+
+        float maxDb = -120.0f;
+        for (const float p : power)
+            maxDb = std::max (maxDb, 10.0f * std::log10 (juce::jmax (p, 1.0e-12f)));
+
+        float offsetDb;
+        if (gainIndex < 4)
+        {
+            offsetDb = gonioGainDb[gainIndex];
+        }
+        else
+        {
+            const float wanted = gonioHasSignal ? juce::jlimit (0.0f, 42.0f, -3.0f - maxDb) : polarOffsetDb;
+            polarOffsetDb += (wanted - polarOffsetDb) * (wanted < polarOffsetDb ? 0.35f : 0.04f);
+            offsetDb = polarOffsetDb;
+        }
+
+        constexpr float rangeDb = 54.0f;
+        const float decay = persist == 0 ? 0.55f : (persist == 1 ? 0.28f : 0.12f);       // how fast the shape falls back
+
+        for (int b = 0; b < polarBins; ++b)
+        {
+            const float db = 10.0f * std::log10 (juce::jmax (power[(size_t) b], 1.0e-12f)) + offsetDb;
+            const float level = juce::jlimit (0.0f, 1.0f, (db + rangeDb) / rangeDb);
+
+            auto& shown = polarShown[(size_t) b];
+            shown += (level - shown) * (level > shown ? 0.65f : decay);
+            polarPeak[(size_t) b] = std::max (shown, polarPeak[(size_t) b] - 0.010f);
+        }
+
+        ig.fillAll (gonioBackground);
+
+        auto shapePath = [&] (const std::array<float, polarBins>& levels, bool closed)
+        {
+            juce::Path path;
+
+            if (closed)
+                path.startNewSubPath (cx, cy);
+
+            for (int b = 0; b < polarBins; ++b)
+            {
+                const float angle = -juce::MathConstants<float>::halfPi + ((float) b + 0.5f) / (float) polarBins * juce::MathConstants<float>::pi;
+                const float rr = levels[(size_t) b] * radius;
+                const float px = cx + std::sin (angle) * rr, py = cy - std::cos (angle) * rr;
+
+                if (! closed && b == 0)
+                    path.startNewSubPath (px, py);
+                else
+                    path.lineTo (px, py);
+            }
+
+            if (closed)
+                path.closeSubPath();
+
+            return path;
+        };
+
+        // the filled shape, with a glow that gets stronger towards the edge
+        juce::ColourGradient fill (colour.withAlpha (0.10f), cx, cy, colour.withAlpha (0.70f), cx, cy - radius, true);
+        ig.setGradientFill (fill);
+        ig.fillPath (shapePath (polarShown, true));
+
+        // peak line (slowly falling), then the bright outline
+        ig.setColour (accent.withAlpha (0.55f));
+        ig.strokePath (shapePath (polarPeak, false), juce::PathStrokeType (1.2f));
+
+        ig.setColour (colour.withAlpha (0.25f));
+        ig.strokePath (shapePath (polarShown, false), juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        ig.setColour (colour.brighter (0.5f));
+        ig.strokePath (shapePath (polarShown, false), juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        return;
+    }
+
+    // ------------------------------------------------------------ Lissajous and polar: the sound as a moving point
+    int lastFlip = 0;
+    auto pointOf = [&] (int i, float& px, float& py, int& flip)
+    {
+        const float l = bufL[(size_t) i], r = bufR[(size_t) i];
+        float x = (r - l) * 0.5f * gain;                 // 0.5 = 0.7071 (rotation) / 1.4142 (the circle is the loudest possible signal)
+        float y = (l + r) * 0.5f * gain;
+        keepInCircle (x, y);
+        flip = 0;
+
+        if (view == 1 && y < 0.0f)                       // polar: the lower half is folded up
+        {
+            x = -x;
+            y = -y;
+            flip = 1;
+        }
+
+        px = cx + x * radius;
+        py = cy - y * radius;
     };
+
+    if (style == 2)
+    {
+        // density: the beam leaves a glow where it spends time; the glow fades slowly. Shapes become clear.
+        const float keep = persist == 0 ? 0.55f : (persist == 1 ? 0.78f : 0.90f);
+        const int size = gonioSize;
+
+        for (auto& d : gonioDensity)
+            d *= keep;
+
+        float lastX = 0.0f, lastY = 0.0f;
+
+        for (int i = 0; i < n; ++i)
+        {
+            float px, py;
+            int flip;
+            pointOf (i, px, py, flip);
+
+            if (i > 0 && flip == lastFlip)
+            {
+                const float length = std::sqrt ((px - lastX) * (px - lastX) + (py - lastY) * (py - lastY));
+                const int steps = juce::jlimit (1, 48, (int) std::ceil (length));
+                const float deposit = 0.055f / (float) steps;           // slow beam (short step) = bright
+
+                for (int st = 0; st < steps; ++st)
+                {
+                    const float t = (float) (st + 1) / (float) steps;
+                    const float x = lastX + (px - lastX) * t, y = lastY + (py - lastY) * t;
+                    const int ix = (int) std::floor (x), iy = (int) std::floor (y);
+                    const float fx = x - (float) ix, fy = y - (float) iy;
+
+                    if (ix < 0 || iy < 0 || ix >= size - 1 || iy >= size - 1)
+                        continue;
+
+                    auto* cell = &gonioDensity[(size_t) (iy * size + ix)];
+                    cell[0]        += deposit * (1.0f - fx) * (1.0f - fy);
+                    cell[1]        += deposit * fx * (1.0f - fy);
+                    cell[size]     += deposit * (1.0f - fx) * fy;
+                    cell[size + 1] += deposit * fx * fy;
+                }
+            }
+
+            lastX = px;
+            lastY = py;
+            lastFlip = flip;
+        }
+
+        // colours: black -> the colour -> bright
+        constexpr int lutSize = 1024;
+        constexpr float densityMax = 3.0f;
+        static std::array<juce::PixelARGB, lutSize> lut;
+        const auto bright = colour.brighter (0.9f).interpolatedWith (juce::Colours::white, 0.35f);
+
+        for (int i = 0; i < lutSize; ++i)
+        {
+            const float d = (float) i / (float) (lutSize - 1) * densityMax;
+            const float t = std::log (1.0f + d * 40.0f) / std::log (1.0f + densityMax * 40.0f);
+            const juce::Colour c = t < 0.55f ? gonioBackground.interpolatedWith (colour.withMultipliedBrightness (0.8f), t / 0.55f)
+                                             : colour.withMultipliedBrightness (0.8f).interpolatedWith (bright, (t - 0.55f) / 0.45f);
+            lut[(size_t) i] = juce::PixelARGB (255, c.getRed(), c.getGreen(), c.getBlue());
+        }
+
+        juce::Image::BitmapData data (gonioImage, juce::Image::BitmapData::writeOnly);
+
+        for (int y = 0; y < size; ++y)
+        {
+            auto* line = reinterpret_cast<juce::PixelARGB*> (data.getLinePointer (y));
+            const float* row = &gonioDensity[(size_t) (y * size)];
+
+            for (int x = 0; x < size; ++x)
+            {
+                const int index = juce::jmin (lutSize - 1, (int) (row[x] * ((float) (lutSize - 1) / densityMax)));
+                line[x] = lut[(size_t) index];
+            }
+        }
+
+        return;
+    }
+
+    // dots or lines, with a fading trail
+    const float fade = persist == 0 ? 0.45f : (persist == 1 ? 0.28f : 0.12f);
+    ig.setColour (gonioBackground.withAlpha (fade));
+    ig.fillAll();
+
+    const bool lines = (style == 1);
+    float lastX = 0.0f, lastY = 0.0f;
 
     // two passes: a soft halo, then a bright core
     for (int pass = 0; pass < 2; ++pass)
@@ -3048,15 +3436,17 @@ void ParallaxEditor::updateGoniometer()
         for (int i = 0; i < n; ++i)
         {
             float px, py;
-            pointOf (i, px, py);
+            int flip;
+            pointOf (i, px, py, flip);
 
             if (lines)
             {
-                if (i > 0)
+                if (i > 0 && flip == lastFlip)
                     ig.drawLine (lastX, lastY, px, py, halo ? 3.0f : 1.3f);
 
                 lastX = px;
                 lastY = py;
+                lastFlip = flip;
             }
             else
             {
@@ -3589,8 +3979,8 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     const auto& s = audioProcessor.settings;
 
     // solid colours only: input (bass) and sidechain (kick)
-    const auto colourInput = juce::Colour (s.scopeColour.load());
-    const auto colourSide  = juce::Colour (s.scopeColourSide.load());
+    const auto colourInput = scopeInputColour();
+    const auto colourSide  = scopeSideColour();
     const int mode = juce::jlimit (0, 4, scopeModeShown);       // 0 L, 1 R, 2 mono, 3 L/R two lanes, 4 L/R one lane
     const float barHeight = exportingScope ? 0.0f : scopeBarHeight;
     const auto plotArea = area.withTrimmedBottom (barHeight);   // the mini bar sits under it
@@ -4046,9 +4436,25 @@ void ParallaxEditor::drawGoniometer (juce::Graphics& g, juce::Rectangle<float> a
 {
     drawCard (g, area);
 
+    const auto& s = audioProcessor.settings;
+    const int view = juce::jlimit (0, 2, s.gonioView.load());
+
     g.setFont (11.0f);
     g.setColour (juce::Colours::white.withAlpha (0.5f));
-    g.drawText ("GONIOMETER", area.toNearestInt().reduced (12, 8).removeFromTop (14), juce::Justification::centredLeft);
+    auto header = area.toNearestInt().reduced (12, 8).removeFromTop (14);
+    g.drawText ("GONIOMETER", header, juce::Justification::centredLeft);
+
+    // readouts: stereo width and balance
+    if (gonioHasSignal)
+    {
+        const float balance = gonioBalanceDb;
+        const juce::String balanceText = std::abs (balance) < 0.5f ? juce::String ("Centre")
+                                         : juce::String (balance < 0 ? "L " : "R ") + juce::String (std::abs (balance), 1) + " dB";
+        header.removeFromRight (22);                                   // room for the gear
+        g.setColour (gonioAccentColour().withAlpha (0.9f));
+        g.drawText ("Width " + juce::String (juce::roundToInt (gonioWidthShown)) + "%   " + balanceText,
+                    header, juce::Justification::centredRight);
+    }
 
     // square picture in the middle of the card
     const float side = juce::jmax (40.0f, juce::jmin (area.getWidth(), area.getHeight()) - 36.0f);
@@ -4060,39 +4466,101 @@ void ParallaxEditor::drawGoniometer (juce::Graphics& g, juce::Rectangle<float> a
         g.drawImage (gonioImage, square, juce::RectanglePlacement::stretchToFit);
     }
 
-    // grid: circles, mid (vertical) and side (horizontal) axes, left and right diagonals
+    float icx, icy, iradius;
+    gonioGeometry (view, (float) gonioSize, icx, icy, iradius);
     const float scale = side / (float) gonioSize;
-    const float radius = ((float) gonioSize * 0.5f - 6.0f) * scale;
-    const auto centre = square.getCentre();
+    const float radius = iradius * scale;
+    const juce::Point<float> centre (square.getX() + icx * scale, square.getY() + icy * scale);
 
-    g.setColour (juce::Colours::white.withAlpha (0.16f));
-    g.drawEllipse (centre.x - radius, centre.y - radius, radius * 2.0f, radius * 2.0f, 1.0f);
-
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
-    g.drawEllipse (centre.x - radius * 0.5f, centre.y - radius * 0.5f, radius, radius, 1.0f);
-
-    g.setColour (juce::Colours::white.withAlpha (0.10f));
-    g.drawLine (centre.x, centre.y - radius, centre.x, centre.y + radius, 1.0f);
-    g.drawLine (centre.x - radius, centre.y, centre.x + radius, centre.y, 1.0f);
-
-    const float diagonal = radius * 0.70710678f;
-    g.drawLine (centre.x - diagonal, centre.y - diagonal, centre.x + diagonal, centre.y + diagonal, 1.0f);
-    g.drawLine (centre.x - diagonal, centre.y + diagonal, centre.x + diagonal, centre.y - diagonal, 1.0f);
-
-    // labels: L and R on the diagonals, M (mid) at the top, S (side) on the sides
-    g.setFont (11.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.65f));
-
-    auto label = [&] (const char* text, float x, float y)
+    auto line = [&] (float x1, float y1, float x2, float y2, float alpha)
     {
-        g.drawText (text, juce::Rectangle<float> (x - 10.0f, y - 7.0f, 20.0f, 14.0f), juce::Justification::centred);
+        g.setColour (juce::Colours::white.withAlpha (alpha));
+        g.drawLine (centre.x + x1, centre.y + y1, centre.x + x2, centre.y + y2, 1.0f);
     };
 
-    label ("L", centre.x - diagonal - 8.0f, centre.y - diagonal - 6.0f);
-    label ("R", centre.x + diagonal + 8.0f, centre.y - diagonal - 6.0f);
-    label ("M", centre.x, centre.y - radius - 9.0f);
-    label ("S", centre.x - radius - 9.0f, centre.y);
-    label ("S", centre.x + radius + 9.0f, centre.y);
+    auto arc = [&] (float r, float alpha)
+    {
+        g.setColour (juce::Colours::white.withAlpha (alpha));
+
+        if (view == 0)
+        {
+            g.drawEllipse (centre.x - r, centre.y - r, r * 2.0f, r * 2.0f, 1.0f);
+        }
+        else
+        {
+            juce::Path p;
+            p.addCentredArc (centre.x, centre.y, r, r, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+            g.strokePath (p, juce::PathStrokeType (1.0f));
+        }
+    };
+
+    auto label = [&] (const juce::String& text, float x, float y)
+    {
+        g.drawText (text, juce::Rectangle<float> (centre.x + x - 14.0f, centre.y + y - 7.0f, 28.0f, 14.0f), juce::Justification::centred);
+    };
+
+    g.setFont (11.0f);
+
+    if (view == 0)
+    {
+        // full circle: rings, mid and side axes, left and right diagonals
+        arc (radius, 0.18f);
+        arc (radius * 0.5f, 0.07f);
+        line (0, -radius, 0, radius, 0.10f);
+        line (-radius, 0, radius, 0, 0.10f);
+        const float d = radius * 0.70710678f;
+        line (-d, -d, d, d, 0.10f);
+        line (-d, d, d, -d, 0.10f);
+
+        g.setColour (juce::Colours::white.withAlpha (0.65f));
+        label ("L", -d - 9.0f, -d - 7.0f);
+        label ("R", d + 9.0f, -d - 7.0f);
+        label ("M", 0.0f, -radius - 9.0f);
+        label ("S", -radius - 10.0f, 0.0f);
+        label ("S", radius + 10.0f, 0.0f);
+    }
+    else
+    {
+        // half circle: fan of lines every 30 degrees, rings
+        arc (radius, 0.18f);
+        arc (radius * 0.66f, 0.07f);
+        arc (radius * 0.33f, 0.07f);
+        line (-radius, 0, radius, 0, 0.14f);
+
+        for (int deg = -60; deg <= 60; deg += 30)
+        {
+            const float a = (float) deg * juce::MathConstants<float>::pi / 180.0f;
+            line (0, 0, std::sin (a) * radius, -std::cos (a) * radius, deg == 0 ? 0.12f : 0.08f);
+        }
+
+        g.setColour (juce::Colours::white.withAlpha (0.65f));
+        label ("L", -radius * 0.70710678f - 9.0f, -radius * 0.70710678f - 7.0f);
+        label ("R", radius * 0.70710678f + 9.0f, -radius * 0.70710678f - 7.0f);
+        label ("M", 0.0f, -radius - 9.0f);
+        label ("S", -radius - 10.0f, 0.0f);
+        label ("S", radius + 10.0f, 0.0f);
+
+        if (view == 2)
+        {
+            g.setFont (9.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            label ("-18", 0.0f, -radius * 0.66f + 7.0f);
+            label ("-36", 0.0f, -radius * 0.33f + 7.0f);
+        }
+    }
+
+    // balance marker: a small triangle on the edge shows where the energy leans (left / right)
+    if (gonioHasSignal && view != 2)
+    {
+        const float a = juce::jlimit (-0.7853f, 0.7853f, gonioBalanceAngle * 1.0f);
+        const float mx = centre.x + std::sin (a) * (radius + 4.0f);
+        const float my = centre.y - std::cos (a) * (radius + 4.0f);
+        juce::Path tri;
+        tri.addTriangle (mx, my, mx - 4.0f, my - 7.0f, mx + 4.0f, my - 7.0f);
+        tri.applyTransform (juce::AffineTransform::rotation (a, mx, my));
+        g.setColour (gonioAccentColour());
+        g.fillPath (tri);
+    }
 }
 
 void ParallaxEditor::drawCorrelation (juce::Graphics& g, juce::Rectangle<float> area)
@@ -4286,7 +4754,7 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
 
     const auto& s = audioProcessor.settings;
     const float displayMinDb = rangeTable[juce::jlimit (0, 2, s.range.load())];
-    const juce::Colour colour (s.anaColour.load());
+    const juce::Colour colour = analyzerColour();
 
     auto xForFreq = [&] (float f)
     {

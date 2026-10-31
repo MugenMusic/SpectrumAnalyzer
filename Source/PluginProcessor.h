@@ -223,7 +223,12 @@ public:
         std::atomic<uint32_t> scopeColourSide { 0xffff9a3c };   // scope: sidechain (kick)
 
         // goniometer and correlation meter
-        std::atomic<int>      gonioStyle      { 0 };            // 0 = dots, 1 = lines
+        std::atomic<int>      gonioStyle      { 2 };            // 0 = dots, 1 = lines, 2 = density (persistence glow)
+        std::atomic<int>      gonioView       { 0 };            // 0 = Lissajous (L/R at 45 degrees), 1 = polar (half circle), 2 = polar level (shape)
+        std::atomic<int>      gonioPersist    { 1 };            // 0 short, 1 medium, 2 long trail
+        std::atomic<int>      gonioScheme     { 0 };            // 0 classic, 1 neon, 2 sunset, 3 mono, 4 custom
+        std::atomic<int>      anaScheme       { 0 };
+        std::atomic<int>      scopeScheme     { 0 };
         std::atomic<int>      gonioGain       { 4 };            // 0..3 = 0, +6, +12, +18 dB
         std::atomic<uint32_t> gonioColour     { 0xff3aa0ff };
         std::atomic<int>      corrSpeed       { 1 };            // 0 = fast, 1 = medium, 2 = slow

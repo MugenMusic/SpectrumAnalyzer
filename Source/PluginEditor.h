@@ -247,7 +247,7 @@ private:
     static constexpr int spectrogramCols = 1024;       // history kept (columns)
     static constexpr int spectrogramRows = 512;        // frequency resolution of the picture
     static constexpr int anaPoints = 720;              // points of the analyzer curve
-    static constexpr int gonioSize = 480;              // goniometer picture (pixels)
+    static constexpr int gonioSize = 560;              // goniometer picture (pixels)
     using Spectrum = std::array<float, maxBins>;
     static constexpr int scopeMaxPoints = 1 << 16;     // points kept for drawing the scope
     using ScopeBuffer = std::array<float, scopeMaxPoints>;
@@ -423,6 +423,20 @@ private:
     juce::Image gonioImage;
     float corrShown = 1.0f;
     float gonioAutoGain = 1.0f;
+    std::vector<float> gonioDensity;                       // how often the beam passed each pixel (fades away)
+    static constexpr int polarBins = 90;                   // polar level: one bin per 2 degrees (left ... right)
+    std::array<float, polarBins> polarShown {}, polarPeak {};
+    float polarOffsetDb = 0.0f;
+    int lastGonioView = -1, lastGonioStyle = -1;
+    float gonioWidthShown = 0.0f, gonioBalanceDb = 0.0f, gonioBalanceAngle = 0.0f;
+    bool gonioHasSignal = false;
+
+    // colours of the analyzer, the scope and the goniometer: a scheme, or the custom colours
+    juce::Colour analyzerColour() const;
+    juce::Colour scopeInputColour() const;
+    juce::Colour scopeSideColour() const;
+    juce::Colour gonioMainColour() const;
+    juce::Colour gonioAccentColour() const;
     float corrInstant = 1.0f;
     juce::Point<float> titleParallax, titleTarget;
     float corrMinHold = 1.0f;
@@ -456,7 +470,7 @@ private:
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox, scopeClipBox, scopeChannelBox, scopeColourModeBox,
-                   gonioStyleBox, gonioGainBox, corrSpeedBox, corrSchemeBox,
+                   gonioStyleBox, gonioGainBox, gonioViewBox, gonioPersistBox, gonioSchemeBox, anaSchemeBox, scopeSchemeBox, corrSpeedBox, corrSchemeBox,
                    anaSmoothBox, anaPeakBox, anaFillBox, loudTargetBox, loudRangeBox, loudSchemeBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;

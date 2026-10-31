@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.10";
+    constexpr const char* pluginVersionText = "v0.9.10 V2";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -2855,6 +2855,8 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
     // grid calibrated in dB: the centre line is silence, the other lines are real levels (dBFS) and follow the gain
     const float cy = area.getCentreY();
+    // the numbers live in a strip on the left; the picture is drawn to the right of it, never over the numbers
+    const auto plot = area.withTrimmedLeft (30.0f);
     const float half = area.getHeight() * 0.5f - 8.0f;
     const float gainLinear = std::pow (10.0f, juce::jlimit (-36.0f, 36.0f, s.scopeGainDb.load()) / 20.0f);
 
@@ -2872,13 +2874,16 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
         for (int k = 1; k <= 4; ++k)
         {
-            const float x = area.getX() + area.getWidth() * (float) k / 4.0f;
+            const float x = plot.getX() + plot.getWidth() * (float) k / 4.0f;
 
             if (k < 4)
             {
                 g.setColour (juce::Colours::white.withAlpha (0.06f));
                 g.drawVerticalLine ((int) x, area.getY() + 16.0f, area.getBottom());
             }
+
+            if (k == 4)
+                continue;                                   // the settings gear is in that corner
 
             g.setColour (juce::Colours::white.withAlpha (0.32f));
             g.drawText (timeText (windowMs * (double) k / 4.0), juce::Rectangle<float> (x - 62.0f, area.getY() + 15.0f, 58.0f, 11.0f).toNearestInt(),
@@ -2887,10 +2892,11 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     }
 
     g.setColour (juce::Colours::white.withAlpha (0.16f));
-    g.drawHorizontalLine ((int) cy, area.getX(), area.getRight());
+    g.drawHorizontalLine ((int) cy, plot.getX(), area.getRight());
 
     {
         static constexpr float levelsDb[] = { 0.0f, -6.0f, -12.0f, -18.0f, -24.0f, -36.0f, -48.0f };
+        float lastLineOffset = 0.0f;
         float lastLabelOffset = -100.0f;
         g.setFont (9.0f);
 
@@ -2898,26 +2904,29 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         {
             const float offset = std::pow (10.0f, db / 20.0f) * gainLinear * half;
 
-            if (offset > half + 0.5f || offset < 3.0f)
+            // outside the card, or too close to the line before (crowded): skip it
+            if (offset > half + 0.5f || offset < 5.0f || (lastLineOffset > 0.0f && lastLineOffset - offset < 5.0f))
                 continue;
+
+            lastLineOffset = offset;
 
             const bool full = (db == 0.0f);
             g.setColour (juce::Colours::white.withAlpha (full ? 0.20f : 0.07f));
-            g.drawHorizontalLine ((int) (cy - offset), area.getX(), area.getRight());
-            g.drawHorizontalLine ((int) (cy + offset), area.getX(), area.getRight());
+            g.drawHorizontalLine ((int) (cy - offset), plot.getX(), area.getRight());
+            g.drawHorizontalLine ((int) (cy + offset), plot.getX(), area.getRight());
 
-            if (std::abs (lastLabelOffset - offset) >= 12.0f || lastLabelOffset < 0.0f)
+            if (offset >= 13.0f && (lastLabelOffset < 0.0f || lastLabelOffset - offset >= 12.0f))
             {
                 lastLabelOffset = offset;
-                g.setColour (juce::Colours::white.withAlpha (0.38f));
+                g.setColour (juce::Colours::white.withAlpha (0.45f));
                 const auto text = juce::String ((int) db);
-                g.drawText (text, juce::Rectangle<float> (area.getX() + 4.0f, cy - offset - 5.5f, 26.0f, 11.0f).toNearestInt(), juce::Justification::centredLeft);
-                g.drawText (text, juce::Rectangle<float> (area.getX() + 4.0f, cy + offset - 5.5f, 26.0f, 11.0f).toNearestInt(), juce::Justification::centredLeft);
+                g.drawText (text, juce::Rectangle<float> (area.getX() + 4.0f, cy - offset - 5.5f, 24.0f, 11.0f).toNearestInt(), juce::Justification::centredRight);
+                g.drawText (text, juce::Rectangle<float> (area.getX() + 4.0f, cy + offset - 5.5f, 24.0f, 11.0f).toNearestInt(), juce::Justification::centredRight);
             }
         }
 
-        g.setColour (juce::Colours::white.withAlpha (0.25f));
-        g.drawText ("dB", juce::Rectangle<float> (area.getRight() - 24.0f, cy - 5.5f, 20.0f, 11.0f).toNearestInt(), juce::Justification::centredRight);
+        g.setColour (juce::Colours::white.withAlpha (0.30f));
+        g.drawText ("dB", juce::Rectangle<float> (area.getX() + 4.0f, cy - 5.5f, 24.0f, 11.0f).toNearestInt(), juce::Justification::centredRight);
     }
 
     // title
@@ -2961,13 +2970,13 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         return;
 
     juce::Graphics::ScopedSaveState state (g);
-    g.reduceClipRegion (area.toNearestInt());
+    g.reduceClipRegion (plot.toNearestInt());
 
     const float thickness = juce::jmax (1.2f, s.lineThickness.load());
 
     auto xFor = [&] (int i)
     {
-        return area.getX() + area.getWidth() * (float) i / (float) (scopeCount - 1);
+        return plot.getX() + plot.getWidth() * (float) i / (float) (scopeCount - 1);
     };
     auto yFor = [&] (float v)
     {
@@ -2984,7 +2993,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
         g.setColour (colour);
 
-        if (area.getWidth() / (float) scopeCount >= 0.5f)
+        if (plot.getWidth() / (float) scopeCount >= 0.5f)
         {
             juce::Path p;
             for (int i = i0; i < i1; ++i)
@@ -3006,8 +3015,8 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
             for (int px = x0; px <= x1; ++px)
             {
-                const int s0 = juce::jlimit (i0, i1 - 1, (int) std::floor (((float) px - area.getX()) / area.getWidth() * (float) (scopeCount - 1)));
-                const int s1 = juce::jlimit (i0, i1 - 1, (int) std::ceil (((float) (px + 1) - area.getX()) / area.getWidth() * (float) (scopeCount - 1)));
+                const int s0 = juce::jlimit (i0, i1 - 1, (int) std::floor (((float) px - plot.getX()) / plot.getWidth() * (float) (scopeCount - 1)));
+                const int s1 = juce::jlimit (i0, i1 - 1, (int) std::ceil (((float) (px + 1) - plot.getX()) / plot.getWidth() * (float) (scopeCount - 1)));
 
                 float lo = data[(size_t) s0], hi = lo;
                 for (int i = s0; i <= s1; ++i)
@@ -3045,7 +3054,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     {
         const juce::Colour red (0xffff3b3b);
         const float yTop0 = yFor (1.0f), yBot0 = yFor (-1.0f);
-        const float dx = juce::jmax (1.0f, area.getWidth() / (float) (scopeCount - 1));
+        const float dx = juce::jmax (1.0f, plot.getWidth() / (float) (scopeCount - 1));
         bool borderTop = false, borderBottom = false;
 
         g.setColour (red.withAlpha (0.55f));

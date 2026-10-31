@@ -238,6 +238,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
     static constexpr int maxFftSize = ParallaxProcessor::maxFftSize;
@@ -330,7 +331,7 @@ private:
     int lutBoost = -1;
 
     // scope: input (bass) and sidechain (kick)
-    ScopeBuffer scopeData {}, scopeDataSide {};
+    ScopeBuffer scopeData {}, scopeDataSide {}, scopeDataR {};
     int scopeCount = 0;
     int scopeFilled = 0;
     bool scopeSynced = false;
@@ -338,6 +339,26 @@ private:
     juce::String scopeLabel;
     juce::String scopeFreeLabel;
     double scopeWindowSeconds = 0.1;
+    double scopeViewStartSeconds = 0.0;
+    int scopeModeShown = 2;
+    float scopeZoomShown = 1.0f;
+    float scopeZoom = 1.0f;            // 1 ... 64 (not saved)
+    float scopeViewStart = 0.0f;       // where the zoomed part starts, 0 ... 1 of the window
+    float panAnchorStart = 0.0f;
+    int lastScopeTimeIdx = -1;
+
+    // Freeze: a copy of the scope history, so the picture can be zoomed and re-timed while the sound goes on
+    void setFrozen (bool shouldFreeze);
+    std::vector<float> snapLeft, snapRight, snapSide;
+    int64_t frozenAbs = 0;
+    HostInfo frozenHost;
+    bool snapValid = false;
+    std::array<double, 10> lastFrozenSignature {};
+    bool frozenSignatureValid = false;
+
+    bool offsetLocked = false;
+    juce::uint32 lastOffsetChange = 0;
+    void applyOffsetLock();
     bool scopeLimited = false;
 
     // spectrum analyzer: smoothed curve and peak line (dB per point, log-spaced frequencies)
@@ -396,13 +417,14 @@ private:
     juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox, anaSourceBox;
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
-                   scopeTimeBox, scopeFilterBox, scopeClipBox,
+                   scopeTimeBox, scopeFilterBox, scopeClipBox, scopeChannelBox,
                    gonioStyleBox, gonioGainBox, corrSpeedBox, corrSchemeBox,
                    anaSmoothBox, anaPeakBox, anaFillBox, loudTargetBox, loudRangeBox, loudSchemeBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
     juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider, scopeGainSlider;
     CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearCorrelation, gearLoudness;
+    juce::TextButton offsetLockButton { "Lock" };
     juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" }, anaAvgResetButton { "Restart average" };
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
     struct PanelLabel { juce::String text; juce::Rectangle<int> rect; int page; };

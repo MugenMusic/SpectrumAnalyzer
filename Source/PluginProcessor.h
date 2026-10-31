@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 // Simple second-order filter (used for the scope low-pass)
 struct Biquad
@@ -101,14 +102,41 @@ public:
     void copyLatestSamples (float* destination, int channel, int count, int offset = 0) const;
     double getCurrentSampleRate() const { return currentSampleRate.load(); }
 
-    // Scope: the real samples (mono sum, no filter). channel 0 = input, 1 = sidechain; k = absolute sample index
+    // Scope: the real samples (no filter). channel 0 = input mono sum, 1 = sidechain, 2 = left, 3 = right;
+    // k = absolute sample index
     float readScopeSample (int channel, int64_t k) const
     {
         if (k < 0)
             return 0.0f;
 
-        const auto& ring = (channel == 0) ? scopeRingMain : scopeRingSide;
-        return ring[(size_t) (k & (scopeRingSize - 1))].load (std::memory_order_relaxed);
+        const auto slot = (size_t) (k & (scopeRingSize - 1));
+
+        switch (channel)
+        {
+            case 1:  return scopeRingSide[slot].load (std::memory_order_relaxed);
+            case 2:  return scopeRingLeft[slot].load (std::memory_order_relaxed);
+            case 3:  return scopeRingRight[slot].load (std::memory_order_relaxed);
+            default: return 0.5f * (scopeRingLeft[slot].load (std::memory_order_relaxed)
+                                    + scopeRingRight[slot].load (std::memory_order_relaxed));
+        }
+    }
+
+    // Freeze: copies the whole scope history (left, right, sidechain) so it can be looked at while the sound goes on
+    int64_t snapshotScope (std::vector<float>& left, std::vector<float>& right, std::vector<float>& side) const
+    {
+        const int64_t now = absWrite.load (std::memory_order_acquire);
+        left.resize ((size_t) scopeRingSize);
+        right.resize ((size_t) scopeRingSize);
+        side.resize ((size_t) scopeRingSize);
+
+        for (size_t i = 0; i < (size_t) scopeRingSize; ++i)
+        {
+            left[i]  = scopeRingLeft[i].load (std::memory_order_relaxed);
+            right[i] = scopeRingRight[i].load (std::memory_order_relaxed);
+            side[i]  = scopeRingSide[i].load (std::memory_order_relaxed);
+        }
+
+        return now;
     }
 
     int64_t getAbsoluteWritePosition() const { return absWrite.load (std::memory_order_acquire); }
@@ -183,6 +211,7 @@ public:
         std::atomic<int>      scopeTime       { 10 };           // index in the scope time list (10 = 1/4 note)
         std::atomic<int>      scopeFilter     { 0 };            // index in scopeCutoffs (0 = off, the real signal)
         std::atomic<float>    scopeGainDb     { -3.0f };        // scope: display gain only (-36 ... +36 dB)
+        std::atomic<int>      scopeChannel    { 2 };            // scope: 0 left, 1 right, 2 mono, 3 L/R in two lanes, 4 L/R in one lane
         std::atomic<int>      scopeClip       { 1 };            // scope: red clip indicators (0 = off)
         std::atomic<float>    scopeOffsetMs   { 0.0f };         // scope: shifts the picture in time (beat sync), -100 ... +100 ms
         std::atomic<uint32_t> scopeColour     { 0xff35e0c2 };   // scope: input (bass)
@@ -206,7 +235,8 @@ public:
 private:
     std::array<std::atomic<float>, maxFftSize> ringL;
     std::array<std::atomic<float>, maxFftSize> ringR;
-    std::array<std::atomic<float>, scopeRingSize> scopeRingMain;
+    std::array<std::atomic<float>, scopeRingSize> scopeRingLeft;
+    std::array<std::atomic<float>, scopeRingSize> scopeRingRight;
     std::array<std::atomic<float>, scopeRingSize> scopeRingSide;
 
     std::atomic<int64_t> absWrite { 0 };                    // samples written so far

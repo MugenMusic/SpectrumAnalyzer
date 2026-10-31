@@ -11,7 +11,9 @@ ParallaxProcessor::ParallaxProcessor()
         s.store (0.0f);
     for (auto& s : ringR)
         s.store (0.0f);
-    for (auto& s : scopeRingMain)
+    for (auto& s : scopeRingLeft)
+        s.store (0.0f);
+    for (auto& s : scopeRingRight)
         s.store (0.0f);
     for (auto& s : scopeRingSide)
         s.store (0.0f);
@@ -180,7 +182,8 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
         // scope signals: the real samples (mono sum), no filter and no decimation
         const size_t slot = (size_t) (a & (scopeRingSize - 1));
-        scopeRingMain[slot].store ((float) (0.5 * (l + r)), std::memory_order_relaxed);
+        scopeRingLeft[slot].store ((float) l, std::memory_order_relaxed);
+        scopeRingRight[slot].store ((float) r, std::memory_order_relaxed);
         scopeRingSide[slot].store (sidechainOn ? 0.5f * (sideLeft[i] + sideRight[i]) : 0.0f, std::memory_order_relaxed);
     }
 
@@ -262,6 +265,7 @@ juce::XmlElement ParallaxProcessor::createSettingsXml() const
     xml.setAttribute ("scopeOffsetMs",        (double) settings.scopeOffsetMs.load());
     xml.setAttribute ("scopeGainDb",          (double) settings.scopeGainDb.load());
     xml.setAttribute ("scopeClip",            settings.scopeClip.load());
+    xml.setAttribute ("scopeChannel",         settings.scopeChannel.load());
     xml.setAttribute ("scopeColour",          juce::Colour (settings.scopeColour.load()).toString());
     xml.setAttribute ("scopeColourSide",      juce::Colour (settings.scopeColourSide.load()).toString());
     xml.setAttribute ("gonioStyle",           settings.gonioStyle.load());
@@ -330,6 +334,7 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.scopeOffsetMs       = (float) xml.getDoubleAttribute ("scopeOffsetMs", 0.0);
     settings.scopeGainDb         = (float) juce::jlimit (-36.0, 36.0, xml.getDoubleAttribute ("scopeGainDb", -3.0));
     settings.scopeClip           = xml.getIntAttribute ("scopeClip", 1) != 0 ? 1 : 0;
+    settings.scopeChannel        = juce::jlimit (0, 4, xml.getIntAttribute ("scopeChannel", 2));
     settings.scopeColour         = colourOf ("scopeColour", "ff35e0c2");
     settings.scopeColourSide     = colourOf ("scopeColourSide", "ffff9a3c");
     settings.gonioStyle          = xml.getIntAttribute ("gonioStyle", 0);

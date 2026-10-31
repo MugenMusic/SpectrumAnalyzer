@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.11";
+    constexpr const char* pluginVersionText = "v0.9.12";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -568,6 +568,30 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     };
     addChildComponent (offsetLockButton);
 
+    scopeColourModeBox.addItem ("Solid colours", 1);
+    scopeColourModeBox.addItem ("By frequency", 2);
+    scopeColourModeBox.setSelectedId (s.scopeTint.load() != 0 ? 2 : 1, juce::dontSendNotification);
+    scopeColourModeBox.onChange = [this]
+    {
+        audioProcessor.settings.scopeTint = scopeColourModeBox.getSelectedId() == 2 ? 1 : 0;
+        scopeTintValid = false;
+    };
+    addChildComponent (scopeColourModeBox);
+
+    scopeGlowSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    scopeGlowSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    scopeGlowSlider.setRange (0.0, 1.0, 0.01);
+    scopeGlowSlider.setDoubleClickReturnValue (true, 0.0);
+    scopeGlowSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.25f));
+    scopeGlowSlider.setColour (juce::Slider::trackColourId, juce::Colours::white.withAlpha (0.85f));
+    scopeGlowSlider.setColour (juce::Slider::thumbColourId, juce::Colours::white);
+    scopeGlowSlider.setValue ((double) s.scopeGlow.load(), juce::dontSendNotification);
+    scopeGlowSlider.onValueChange = [this] { audioProcessor.settings.scopeGlow = (float) scopeGlowSlider.getValue(); };
+    addChildComponent (scopeGlowSlider);
+
+    scopeSaveImageButton.onClick = [this] { saveScopeImage(); };
+    addChildComponent (scopeSaveImageButton);
+
     scopeClipBox.addItem ("On", 1);
     scopeClipBox.addItem ("Off", 2);
     scopeClipBox.setSelectedId (s.scopeClip.load() != 0 ? 1 : 2, juce::dontSendNotification);
@@ -829,6 +853,9 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
 
     scopeTimeBox.setTooltip ("Length of the scope window: a time, or a note length that follows the tempo of your DAW");
     scopeFilterBox.setTooltip ("Low-pass filter without delay, to see only the bass of the signal");
+    scopeColourModeBox.setTooltip ("Solid: one colour you pick. By frequency: the wave is tinted by what it contains (red bass, orange low-mids, green mids, blue and violet highs)");
+    scopeGlowSlider.setTooltip ("Soft glow around the line, like the phosphor of an old oscilloscope (double-click: off)");
+    scopeSaveImageButton.setTooltip ("Saves the scope as a high-resolution PNG image");
     scopeChannelBox.setTooltip ("What the scope draws: the left side, the right side, the mono sum (what a phone or club sub plays), or both");
     offsetLockButton.setTooltip ("Stops the offset from moving by accident. It locks itself ten seconds after the last change");
     scopeGainSlider.setTooltip ("Makes the picture bigger or smaller. It only changes what you see, never the sound (double-click: back to -3 dB)");
@@ -968,6 +995,8 @@ void ParallaxEditor::syncControlsFromSettings()
     scopeOffsetSlider.setValue ((double) s.scopeOffsetMs.load(), quiet);
     scopeGainSlider.setValue ((double) s.scopeGainDb.load(), quiet);
     scopeChannelBox.setSelectedId (juce::jlimit (0, 4, s.scopeChannel.load()) + 1, quiet);
+    scopeColourModeBox.setSelectedId (s.scopeTint.load() != 0 ? 2 : 1, quiet);
+    scopeGlowSlider.setValue ((double) s.scopeGlow.load(), quiet);
     scopeClipBox.setSelectedId (s.scopeClip.load() != 0 ? 1 : 2, quiet);
     enforceScopeColours();
 
@@ -1160,7 +1189,7 @@ void ParallaxEditor::updatePanelVisibility()
     show ({ &spectroZoomBox, &colourMapBox, &swatchesCustom, &floorBox, &sharpnessBox, &boostBox, &fftBox, &speedBox, &rangeBox, &tiltBox },
           open && panelPage == 1);
 
-    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
+    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSaveImageButton, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
     show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
           open && panelPage == 3);
@@ -1538,9 +1567,27 @@ void ParallaxEditor::resized()
         }
         col.removeFromTop (8);
 
-        label (col, 2, "Line thickness");
-        thicknessSlider.setBounds (col.removeFromTop (18));
-        col.removeFromTop (8);
+        {
+            auto row = col.removeFromTop (16 + 18 + 8);
+            auto left = row.removeFromLeft (row.getWidth() / 2 - 4);
+            row.removeFromLeft (8);
+
+            label (left, 2, "Line thickness");
+            thicknessSlider.setBounds (left.removeFromTop (18));
+            label (row, 2, "Glow");
+            scopeGlowSlider.setBounds (row.removeFromTop (18));
+        }
+
+        {
+            auto row = col.removeFromTop (16 + 24 + 8);
+            auto left = row.removeFromLeft (row.getWidth() / 2 - 4);
+            row.removeFromLeft (8);
+
+            label (left, 2, "Colour of the wave");
+            scopeColourModeBox.setBounds (left.removeFromTop (24));
+            label (row, 2, "Picture");
+            scopeSaveImageButton.setBounds (row.removeFromTop (24));
+        }
 
         label (col, 2, "Scope colors (input / sidechain)");
         swatchesScopeA.setBounds (col.removeFromTop (24));
@@ -1548,7 +1595,7 @@ void ParallaxEditor::resized()
         swatchesScopeB.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
-        scopeHintRect = col.removeFromTop (48);
+        scopeHintRect = col.removeFromTop (44);
         pageBottom[2] = col.getY();
     }
 
@@ -1680,6 +1727,50 @@ void ParallaxEditor::setFrozen (bool shouldFreeze)
     }
 
     repaint();
+}
+
+// saves the scope card as a PNG (three times the size on screen, so it stays sharp)
+void ParallaxEditor::saveScopeImage()
+{
+    const auto bounds = getScopeBounds();
+
+    if (bounds.isEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Scope image",
+                                                "Turn the Scope on first, then save the picture.");
+        return;
+    }
+
+    constexpr float scale = 3.0f;
+    juce::Image image (juce::Image::ARGB, (int) std::ceil (bounds.getWidth() * scale), (int) std::ceil (bounds.getHeight() * scale), true);
+
+    {
+        juce::Graphics g (image);
+        g.addTransform (juce::AffineTransform::scale (scale));
+        drawScope (g, bounds.withZeroOrigin());
+    }
+
+    const auto start = juce::File::getSpecialLocation (juce::File::userPicturesDirectory).getChildFile ("Mugen Parallax scope.png");
+    imageChooser = std::make_unique<juce::FileChooser> ("Save the scope as an image", start, "*.png");
+
+    imageChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                   | juce::FileBrowserComponent::warnAboutOverwriting,
+                               [image] (const juce::FileChooser& chooser)
+    {
+        auto file = chooser.getResult();
+
+        if (file == juce::File())
+            return;
+
+        file = file.withFileExtension ("png");
+        file.deleteFile();
+
+        if (auto stream = std::unique_ptr<juce::FileOutputStream> (file.createOutputStream()))
+        {
+            juce::PNGImageFormat png;
+            png.writeImageToStream (image, *stream);
+        }
+    });
 }
 
 void ParallaxEditor::applyOffsetLock()
@@ -2224,6 +2315,92 @@ void ParallaxEditor::updateScope()
             count = n;
             filledOut = (int) ((filledView + avg - 1) / avg);
         }
+    }
+
+    // colour by frequency: one colour per column, from how the energy is spread over five bands
+    if (settings.scopeTint.load() != 0 && (frozen || (++tintTick & 1) == 0 || ! scopeTintValid))
+    {
+        static constexpr double edges[4] = { 80.0, 250.0, 1000.0, 5000.0 };
+        static constexpr float palette[5][3] = { { 255.0f, 50.0f, 50.0f },  { 255.0f, 150.0f, 30.0f }, { 70.0f, 220.0f, 100.0f },
+                                                 { 70.0f, 150.0f, 255.0f }, { 180.0f, 110.0f, 255.0f } };
+
+        const int segment = juce::jlimit (256, 2048, (int) (fs / 40.0));
+        const int settle = segment / 4;
+        const double nyquistLimit = 0.45 * fs;
+
+        auto computeTint = [&] (int ring, std::array<juce::uint32, scopeTintCols>& out)
+        {
+            Biquad lp[4][2];
+            for (int k = 0; k < 4; ++k)
+                for (int st = 0; st < 2; ++st)
+                    designLowpassBiquad (lp[k][st], fs, juce::jmin (edges[k], nyquistLimit), 0.70710678);
+
+            const auto fallback = juce::Colour (settings.scopeColour.load());
+            juce::Colour previous = fallback;
+
+            for (int col = 0; col < scopeTintCols; ++col)
+            {
+                for (auto& pair : lp)
+                    for (auto& f : pair)
+                        f.reset();
+
+                const int64_t centre = absOf (viewOffset + (int64_t) (((double) col + 0.5) / (double) scopeTintCols * (double) viewLen));
+                double energy[5] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+
+                for (int j = 0; j < segment; ++j)
+                {
+                    const double x = (double) read (ring, centre - segment / 2 + j);
+                    double level[4];
+
+                    for (int k = 0; k < 4; ++k)
+                        level[k] = lp[k][1].process (lp[k][0].process (x));
+
+                    if (j < settle)
+                        continue;
+
+                    // energy of the signal low-passed at each edge (cumulative); the bands come from the differences
+                    const double cumulative[5] = { level[0], level[1], level[2], level[3], x };
+                    for (int b = 0; b < 5; ++b)
+                        energy[b] += cumulative[b] * cumulative[b];
+                }
+
+                double weight[5], total = 0.0;
+                for (int b = 0; b < 5; ++b)
+                {
+                    weight[b] = b == 0 ? energy[0] : std::max (0.0, energy[b] - energy[b - 1]);
+                    total += weight[b];
+                }
+
+                total = (energy[4] / (double) (segment - settle) > 1.0e-8) ? total : 0.0;      // silence keeps the last colour
+
+                juce::Colour colour = previous;
+
+                if (total > 1.0e-4)
+                {
+                    float r = 0.0f, g2 = 0.0f, b2 = 0.0f;
+                    for (int b = 0; b < 5; ++b)
+                    {
+                        const float w = (float) (weight[b] / total);
+                        r += w * palette[b][0];
+                        g2 += w * palette[b][1];
+                        b2 += w * palette[b][2];
+                    }
+
+                    colour = juce::Colour ((juce::uint8) juce::jlimit (0.0f, 255.0f, r), (juce::uint8) juce::jlimit (0.0f, 255.0f, g2),
+                                           (juce::uint8) juce::jlimit (0.0f, 255.0f, b2));
+                }
+
+                previous = colour;
+                out[(size_t) col] = colour.getARGB();
+            }
+        };
+
+        computeTint (primaryRing, scopeTintA);
+
+        if (channelMode >= 3)
+            computeTint (3, scopeTintB);
+
+        scopeTintValid = true;
     }
 
     scopeCount = count;
@@ -3033,6 +3210,12 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     g.setColour (juce::Colours::white.withAlpha (0.14f));
     g.drawRoundedRectangle (area, 8.0f, 1.0f);
 
+    using Tint = std::array<juce::uint32, scopeTintCols>;
+    struct Trace { const ScopeBuffer* data; juce::Colour colour; bool isInput; const Tint* tint = nullptr; };
+
+    const bool tinted = s.scopeTint.load() != 0 && scopeTintValid;
+    const float glow = juce::jlimit (0.0f, 1.0f, s.scopeGlow.load());
+
     // title
     const int filterIndex = juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load());
     juce::String title = "SCOPE   " + scopeLabel + (scopeSynced ? juce::String ("  (beat sync)")
@@ -3053,11 +3236,25 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     const auto colourRight = (mode == 4) ? colourInput.brighter (0.35f) : colourInput;
     {
         auto legend = area.toNearestInt().reduced (8, 3).removeFromTop (14);
-        auto entry = [&] (const juce::String& name, juce::Colour c)
+        auto entry = [&] (const juce::String& name, juce::Colour c, bool rainbow = false)
         {
             auto r = legend.removeFromRight (74);
             g.setColour (c);
-            g.drawLine ((float) r.getX(), (float) r.getCentreY(), (float) r.getX() + 14.0f, (float) r.getCentreY(), 2.5f);
+
+            if (rainbow)
+            {
+                static const juce::uint32 stripe[5] = { 0xffff3232, 0xffff961e, 0xff46dc64, 0xff4696ff, 0xffb46eff };
+                for (int k = 0; k < 5; ++k)
+                {
+                    g.setColour (juce::Colour (stripe[k]));
+                    g.fillRect ((float) r.getX() + 3.0f * (float) k, (float) r.getCentreY() - 1.25f, 3.0f, 2.5f);
+                }
+            }
+            else
+            {
+                g.drawLine ((float) r.getX(), (float) r.getCentreY(), (float) r.getX() + 14.0f, (float) r.getCentreY(), 2.5f);
+            }
+
             g.setColour (juce::Colours::white.withAlpha (0.7f));
             g.drawText (name, r.withTrimmedLeft (18), juce::Justification::centredLeft);
         };
@@ -3072,7 +3269,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         }
         else
         {
-            entry (mode == 0 ? "Left" : (mode == 1 ? "Right" : (mode == 3 ? "L / R" : "Input")), colourInput);
+            entry (mode == 0 ? "Left" : (mode == 1 ? "Right" : (mode == 3 ? "L / R" : "Input")), colourInput, tinted);
         }
     }
 
@@ -3086,7 +3283,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     const float gainLinear = std::pow (10.0f, juce::jlimit (-36.0f, 36.0f, s.scopeGainDb.load()) / 20.0f);
     const float thickness = juce::jmax (1.2f, s.lineThickness.load());
 
-    struct Trace { const ScopeBuffer* data; juce::Colour colour; bool isInput; };
+
 
     // one lane: the dB grid, the time labels (top lane only), the traces and the clip marks
     auto drawLane = [&] (juce::Rectangle<float> lane, bool withTimeLabels, const char* tag, const std::vector<Trace>& traces)
@@ -3186,27 +3383,67 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         };
 
         // draws samples [i0, i1) as a line (few samples per pixel) or as a min/max band (many samples per pixel)
-        auto drawRange = [&] (const ScopeBuffer& data, int i0, int i1, juce::Colour colour)
+        auto drawRange = [&] (const ScopeBuffer& data, int i0, int i1, juce::Colour colour, const Tint* tint)
         {
             if (i1 - i0 < 2)
                 return;
+
+            const float alpha = colour.getFloatAlpha();
+            auto columnOf = [&] (int i) { return juce::jmin (scopeTintCols - 1, (int) ((int64_t) i * scopeTintCols / juce::jmax (1, scopeCount))); };
+            auto colourOfColumn = [&] (int col) { return tint != nullptr ? juce::Colour ((*tint)[(size_t) col]).withAlpha (alpha) : colour; };
 
             g.setColour (colour);
 
             if (plot.getWidth() / (float) scopeCount >= 0.5f)
             {
+                // soft halo (stronger with the Glow slider), then the line itself
+                auto strokeLine = [&] (const juce::Path& p, juce::Colour c)
+                {
+                    const auto curved = juce::PathStrokeType::curved;
+                    const auto rounded = juce::PathStrokeType::rounded;
+
+                    if (glow > 0.0f)
+                    {
+                        g.setColour (c.withMultipliedAlpha (0.10f * glow));
+                        g.strokePath (p, juce::PathStrokeType (thickness * 9.0f, curved, rounded));
+                        g.setColour (c.withMultipliedAlpha (0.18f * glow));
+                        g.strokePath (p, juce::PathStrokeType (thickness * 5.5f, curved, rounded));
+                        g.setColour (c.withMultipliedAlpha (0.30f * glow));
+                        g.strokePath (p, juce::PathStrokeType (thickness * 2.8f, curved, rounded));
+                    }
+
+                    g.setColour (c.withMultipliedAlpha (0.16f));
+                    g.strokePath (p, juce::PathStrokeType (thickness * 3.4f, curved, rounded));
+                    g.setColour (c);
+                    g.strokePath (p, juce::PathStrokeType (thickness, curved, rounded));
+                };
+
                 juce::Path p;
+                int runColumn = tint != nullptr ? columnOf (i0) : 0;
+
                 for (int i = i0; i < i1; ++i)
                 {
-                    if (i == i0) p.startNewSubPath (xFor (i), yFor (data[(size_t) i]));
-                    else         p.lineTo (xFor (i), yFor (data[(size_t) i]));
+                    const float x = xFor (i), y = yFor (data[(size_t) i]);
+
+                    if (i == i0)
+                    {
+                        p.startNewSubPath (x, y);
+                    }
+                    else if (tint != nullptr && columnOf (i) != runColumn)
+                    {
+                        p.lineTo (x, y);
+                        strokeLine (p, colourOfColumn (runColumn));
+                        p.clear();
+                        p.startNewSubPath (x, y);
+                        runColumn = columnOf (i);
+                    }
+                    else
+                    {
+                        p.lineTo (x, y);
+                    }
                 }
 
-                // soft glow under the line, then the line itself
-                g.setColour (colour.withMultipliedAlpha (0.16f));
-                g.strokePath (p, juce::PathStrokeType (thickness * 3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                g.setColour (colour);
-                g.strokePath (p, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                strokeLine (p, tint != nullptr ? colourOfColumn (runColumn) : colour);
             }
             else
             {
@@ -3225,27 +3462,30 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
                         hi = std::max (hi, data[(size_t) i]);
                     }
 
+                    if (tint != nullptr)
+                        g.setColour (colourOfColumn (columnOf (s0)));
+
                     const float yTop = yFor (hi);
                     g.fillRect ((float) px, yTop, 1.0f, juce::jmax (1.0f, yFor (lo) - yTop));
                 }
             }
         };
 
-        auto drawTrace = [&] (const ScopeBuffer& data, juce::Colour colour)
+        auto drawTrace = [&] (const ScopeBuffer& data, juce::Colour colour, const Tint* tint)
         {
             if (scopeSynced && scopeFilled < scopeCount)
             {
-                drawRange (data, scopeFilled, scopeCount, colour.withAlpha (0.3f));   // previous cycle, dimmed
-                drawRange (data, 0, scopeFilled, colour);                              // current cycle
+                drawRange (data, scopeFilled, scopeCount, colour.withAlpha (0.3f), tint);   // previous cycle, dimmed
+                drawRange (data, 0, scopeFilled, colour, tint);                              // current cycle
             }
             else
             {
-                drawRange (data, 0, scopeCount, colour);
+                drawRange (data, 0, scopeCount, colour, tint);
             }
         };
 
         for (const auto& t : traces)
-            drawTrace (*t.data, t.colour);
+            drawTrace (*t.data, t.colour, tinted ? t.tint : nullptr);
 
         // clip indicators: the part above 0 dBFS in red, and the border of the card where it happens
         if (s.scopeClip.load() != 0)
@@ -3325,19 +3565,19 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         auto top = area;
         auto bottom = top.removeFromBottom (area.getHeight() * 0.5f);
 
-        drawLane (top, true, "L", withSide ({ { &scopeData, colourInput, true } }));
-        drawLane (bottom, false, "R", withSide ({ { &scopeDataR, colourInput, true } }));
+        drawLane (top, true, "L", withSide ({ { &scopeData, colourInput, true, &scopeTintA } }));
+        drawLane (bottom, false, "R", withSide ({ { &scopeDataR, colourInput, true, &scopeTintB } }));
 
         g.setColour (juce::Colours::white.withAlpha (0.14f));
         g.drawHorizontalLine ((int) bottom.getY(), area.getX() + 1.0f, area.getRight() - 1.0f);
     }
     else if (mode == 4)
     {
-        drawLane (area, true, "", withSide ({ { &scopeData, colourLeft, true }, { &scopeDataR, colourRight, true } }));
+        drawLane (area, true, "", withSide ({ { &scopeData, colourLeft, true, &scopeTintA }, { &scopeDataR, colourRight, true, &scopeTintB } }));
     }
     else
     {
-        drawLane (area, true, "", withSide ({ { &scopeData, colourInput, true } }));
+        drawLane (area, true, "", withSide ({ { &scopeData, colourInput, true, &scopeTintA } }));
     }
 }
 

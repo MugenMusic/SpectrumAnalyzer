@@ -212,6 +212,8 @@ public:
         std::atomic<int>      scopeFilter     { 0 };            // index in scopeCutoffs (0 = off, the real signal)
         std::atomic<float>    scopeGainDb     { -3.0f };        // scope: display gain only (-36 ... +36 dB)
         std::atomic<int>      scopeChannel    { 2 };            // scope: 0 left, 1 right, 2 mono, 3 L/R in two lanes, 4 L/R in one lane
+        std::atomic<int>      scopeTint       { 0 };            // scope: 1 = colour of the wave follows its frequency content
+        std::atomic<float>    scopeGlow       { 0.0f };         // scope: phosphor-style glow, 0 ... 1
         std::atomic<int>      scopeClip       { 1 };            // scope: red clip indicators (0 = off)
         std::atomic<float>    scopeOffsetMs   { 0.0f };         // scope: shifts the picture in time (beat sync), -100 ... +100 ms
         std::atomic<uint32_t> scopeColour     { 0xff35e0c2 };   // scope: input (bass)

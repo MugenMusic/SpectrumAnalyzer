@@ -356,6 +356,15 @@ private:
     std::array<double, 10> lastFrozenSignature {};
     bool frozenSignatureValid = false;
 
+    // colour by frequency: one colour per column of the picture (red = bass ... violet = highs)
+    static constexpr int scopeTintCols = 240;
+    std::array<juce::uint32, scopeTintCols> scopeTintA {}, scopeTintB {};
+    bool scopeTintValid = false;
+    int tintTick = 0;
+
+    std::unique_ptr<juce::FileChooser> imageChooser;
+    void saveScopeImage();
+
     bool offsetLocked = false;
     juce::uint32 lastOffsetChange = 0;
     void applyOffsetLock();
@@ -417,14 +426,14 @@ private:
     juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox, anaSourceBox;
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
-                   scopeTimeBox, scopeFilterBox, scopeClipBox, scopeChannelBox,
+                   scopeTimeBox, scopeFilterBox, scopeClipBox, scopeChannelBox, scopeColourModeBox,
                    gonioStyleBox, gonioGainBox, corrSpeedBox, corrSchemeBox,
                    anaSmoothBox, anaPeakBox, anaFillBox, loudTargetBox, loudRangeBox, loudSchemeBox;
     SwatchRow swatchesCustom, swatchesSignature, swatchesScopeA, swatchesScopeB, swatchesGonio,
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
-    juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider, scopeGainSlider;
+    juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider, scopeGainSlider, scopeGlowSlider;
     CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearCorrelation, gearLoudness;
-    juce::TextButton offsetLockButton { "Lock" };
+    juce::TextButton offsetLockButton { "Lock" }, scopeSaveImageButton { "Save PNG..." };
     juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" }, anaAvgResetButton { "Restart average" };
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
     struct PanelLabel { juce::String text; juce::Rectangle<int> rect; int page; };

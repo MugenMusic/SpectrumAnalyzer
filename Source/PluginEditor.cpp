@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.12";
+    constexpr const char* pluginVersionText = "v0.9.13";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -37,13 +37,75 @@ namespace
         { "1/16 dotted", 0.375, 0.0 }, { "1/8 dotted", 0.75, 0.0 }, { "1/4 dotted", 1.5, 0.0 },
         { "3 bars", -3.0, 0.0 }, { "4 bars", -4.0, 0.0 }, { "6 bars", -6.0, 0.0 },
         { "8 bars", -8.0, 0.0 }, { "12 bars", -12.0, 0.0 }, { "16 bars", -16.0, 0.0 },
-        { "200 ms", 0.0, 200.0 }, { "500 ms", 0.0, 500.0 }, { "1 s", 0.0, 1000.0 }, { "2 s", 0.0, 2000.0 }
+        { "200 ms", 0.0, 200.0 }, { "500 ms", 0.0, 500.0 }, { "1 s", 0.0, 1000.0 }, { "2 s", 0.0, 2000.0 },
+        { "Tone (Hz or note)", 0.0, 1.0 }       // the length comes from the tone settings
     };
-    constexpr int numScopeOptions = 29;
+    constexpr int numScopeOptions = 30;
+    constexpr int toneOptionIndex = 29;
+    constexpr int toneCycleCounts[] = { 1, 2, 4 };
 
     // order in the menu (numbers are positions in scopeOptions)
-    constexpr int scopeMenuOrder[] = { 0, 1, 2, 3, 25, 26, 27, 28, -1,
+    constexpr int scopeMenuOrder[] = { 0, 1, 2, 3, 25, 26, 27, 28, 29, -1,
                                        14, 15, 4, 5, 6, 16, 7, 8, 17, 9, 10, 18, 11, 12, 13, 19, 20, 21, 22, 23, 24 };
+
+    // name of the note closest to a frequency, with the difference in cents (A4 = 440 Hz)
+    juce::String noteNameFor (double hz)
+    {
+        if (hz <= 0.0)
+            return {};
+
+        static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        const double midi = 69.0 + 12.0 * std::log2 (hz / 440.0);
+        const int n = (int) std::lround (midi);
+        const int cents = (int) std::lround ((midi - (double) n) * 100.0);
+
+        juce::String text = juce::String (names[((n % 12) + 12) % 12]) + juce::String ((int) std::floor ((double) n / 12.0) - 1);
+
+        if (cents != 0)
+            text << (cents > 0 ? " +" : " ") << cents << "c";
+
+        return text;
+    }
+
+    // "55", "1.5k", "440 Hz", "A1", "C#2", "Db2" -> frequency in Hz (0 if it cannot be read)
+    double parseFrequencyText (juce::String text)
+    {
+        text = text.trim().toLowerCase().replace ("hz", "").trim();
+
+        if (text.isEmpty())
+            return 0.0;
+
+        const auto first = text[0];
+
+        if (first >= 'a' && first <= 'g')
+        {
+            static const int semitones[7] = { 9, 11, 0, 2, 4, 5, 7 };      // a b c d e f g
+            int semitone = semitones[first - 'a'];
+            int pos = 1;
+
+            if (pos < text.length() && text[pos] == '#')
+            {
+                ++semitone;
+                ++pos;
+            }
+            else if (pos + 1 < text.length() && text[pos] == 'b')
+            {
+                --semitone;
+                ++pos;
+            }
+
+            if (pos < text.length() && (text[pos] == '-' || juce::CharacterFunctions::isDigit (text[pos])))
+            {
+                const int octave = text.substring (pos).getIntValue();
+                const int midi = (octave + 1) * 12 + semitone;
+                return 440.0 * std::pow (2.0, (double) (midi - 69) / 12.0);
+            }
+        }
+
+        const bool kilo = text.endsWithChar ('k');
+        const double value = text.getDoubleValue();
+        return kilo ? value * 1000.0 : value;
+    }
 
     constexpr float phaseColumnWidth = 270.0f;
     constexpr float loudnessColumnWidth = 250.0f;
@@ -853,6 +915,105 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
 
     scopeTimeBox.setTooltip ("Length of the scope window: a time, or a note length that follows the tempo of your DAW");
     scopeFilterBox.setTooltip ("Low-pass filter without delay, to see only the bass of the signal");
+    // ---- tone window: a frequency (or a note) and how many cycles fit in the window
+    scopeToneSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    scopeToneSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 96, 20);
+    scopeToneSlider.setRange (10.0, 10000.0, 0.1);
+    scopeToneSlider.setSkewFactorFromMidPoint (440.0);
+    scopeToneSlider.setDoubleClickReturnValue (true, 55.0);
+    scopeToneSlider.textFromValueFunction = [] (double v)
+    {
+        return juce::String (v, v < 100.0 ? 1 : 0) + " Hz  " + noteNameFor (v);
+    };
+    scopeToneSlider.valueFromTextFunction = [] (const juce::String& text)
+    {
+        const double hz = parseFrequencyText (text);
+        return hz > 0.0 ? hz : 55.0;
+    };
+    scopeToneSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.25f));
+    scopeToneSlider.setColour (juce::Slider::trackColourId, juce::Colours::white.withAlpha (0.85f));
+    scopeToneSlider.setColour (juce::Slider::thumbColourId, juce::Colours::white);
+    scopeToneSlider.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white.withAlpha (0.85f));
+    scopeToneSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    scopeToneSlider.setValue ((double) s.scopeToneHz.load(), juce::dontSendNotification);
+    scopeToneSlider.onValueChange = [this] { audioProcessor.settings.scopeToneHz = (float) scopeToneSlider.getValue(); };
+    addChildComponent (scopeToneSlider);
+
+    scopeToneCyclesBox.addItem ("x1", 1);
+    scopeToneCyclesBox.addItem ("x2", 2);
+    scopeToneCyclesBox.addItem ("x4", 3);
+    scopeToneCyclesBox.setSelectedId (juce::jlimit (0, 2, s.scopeToneCycles.load()) + 1, juce::dontSendNotification);
+    scopeToneCyclesBox.onChange = [this] { audioProcessor.settings.scopeToneCycles = scopeToneCyclesBox.getSelectedId() - 1; };
+    addChildComponent (scopeToneCyclesBox);
+
+    scopeToneSlider.setTooltip ("The window holds whole cycles of this tone. Click and type a frequency (55, 1.5k) or a note (A1, C#2). With the trigger on, the tone stands still");
+    scopeToneCyclesBox.setTooltip ("How many cycles of the tone fit in the window (2 is best: one full cycle is always in view)");
+
+    // ---- mini control bar inside the scope card
+    {
+        auto styleButton = [this] (juce::TextButton& b, const juce::String& tip)
+        {
+            b.setClickingTogglesState (false);
+            b.setTooltip (tip);
+            b.setColour (juce::TextButton::buttonColourId, juce::Colours::white.withAlpha (0.07f));
+            b.setColour (juce::TextButton::buttonOnColourId, juce::Colours::white.withAlpha (0.30f));
+            b.setColour (juce::TextButton::textColourOffId, juce::Colours::white.withAlpha (0.75f));
+            b.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+            addChildComponent (b);
+        };
+
+        styleButton (barLeft,   "Left channel only");
+        styleButton (barRight,  "Right channel only");
+        styleButton (barMono,   "Mono sum (L + R) / 2: what a phone or a club sub plays");
+        styleButton (barStereo, "Both channels. Click again to switch between two lanes and one lane");
+        styleButton (barDelta,  "Delta: the input minus the sidechain. A flat line means they are identical (needs the sidechain connected)");
+
+        barLeft.onClick   = [this] { audioProcessor.settings.scopeChannel = 0; syncScopeBar(); };
+        barRight.onClick  = [this] { audioProcessor.settings.scopeChannel = 1; syncScopeBar(); };
+        barMono.onClick   = [this] { audioProcessor.settings.scopeChannel = 2; syncScopeBar(); };
+        barStereo.onClick = [this]
+        {
+            audioProcessor.settings.scopeChannel = (audioProcessor.settings.scopeChannel.load() == 3) ? 4 : 3;
+            syncScopeBar();
+        };
+        barDelta.onClick  = [this]
+        {
+            audioProcessor.settings.scopeDelta = audioProcessor.settings.scopeDelta.load() != 0 ? 0 : 1;
+            syncScopeBar();
+        };
+
+        for (const int i : scopeMenuOrder)
+        {
+            if (i < 0)
+                barWindowBox.addSeparator();
+            else
+                barWindowBox.addItem (scopeOptions[i].label, i + 1);
+        }
+
+        barWindowBox.setTooltip ("Length of the scope window");
+        barWindowBox.onChange = [this] { audioProcessor.settings.scopeTime = barWindowBox.getSelectedId() - 1; };
+        addChildComponent (barWindowBox);
+
+        barGainSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+        barGainSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 58, 18);
+        barGainSlider.setRange (-36.0, 36.0, 0.1);
+        barGainSlider.setTextValueSuffix (" dB");
+        barGainSlider.setDoubleClickReturnValue (true, -3.0);
+        barGainSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.25f));
+        barGainSlider.setColour (juce::Slider::trackColourId, juce::Colours::white.withAlpha (0.85f));
+        barGainSlider.setColour (juce::Slider::thumbColourId, juce::Colours::white);
+        barGainSlider.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white.withAlpha (0.85f));
+        barGainSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        barGainSlider.setValue ((double) s.scopeGainDb.load(), juce::dontSendNotification);
+        barGainSlider.setTooltip ("Makes the picture bigger or smaller (the sound is not changed). Double-click: back to -3 dB");
+        barGainSlider.onValueChange = [this]
+        {
+            audioProcessor.settings.scopeGainDb = (float) barGainSlider.getValue();
+            scopeGainSlider.setValue (barGainSlider.getValue(), juce::dontSendNotification);
+        };
+        addChildComponent (barGainSlider);
+    }
+
     scopeColourModeBox.setTooltip ("Solid: one colour you pick. By frequency: the wave is tinted by what it contains (red bass, orange low-mids, green mids, blue and violet highs)");
     scopeGlowSlider.setTooltip ("Soft glow around the line, like the phosphor of an old oscilloscope (double-click: off)");
     scopeSaveImageButton.setTooltip ("Saves the scope as a high-resolution PNG image");
@@ -996,6 +1157,9 @@ void ParallaxEditor::syncControlsFromSettings()
     scopeGainSlider.setValue ((double) s.scopeGainDb.load(), quiet);
     scopeChannelBox.setSelectedId (juce::jlimit (0, 4, s.scopeChannel.load()) + 1, quiet);
     scopeColourModeBox.setSelectedId (s.scopeTint.load() != 0 ? 2 : 1, quiet);
+    scopeToneSlider.setValue ((double) s.scopeToneHz.load(), quiet);
+    scopeToneCyclesBox.setSelectedId (juce::jlimit (0, 2, s.scopeToneCycles.load()) + 1, quiet);
+    syncScopeBar();
     scopeGlowSlider.setValue ((double) s.scopeGlow.load(), quiet);
     scopeClipBox.setSelectedId (s.scopeClip.load() != 0 ? 1 : 2, quiet);
     enforceScopeColours();
@@ -1117,6 +1281,8 @@ void ParallaxEditor::showPresetMenu()
 
     menu.addSeparator();
     menu.addItem (3000, "Save current settings as a preset...");
+    menu.addItem (3100, "Export settings to a file...");
+    menu.addItem (3101, "Import settings from a file...");
 
     if (userFiles.size() > 0)
     {
@@ -1165,6 +1331,14 @@ void ParallaxEditor::showPresetMenu()
         {
             safeThis->askPresetName();
         }
+        else if (choice == 3100)
+        {
+            safeThis->exportSettings();
+        }
+        else if (choice == 3101)
+        {
+            safeThis->importSettings();
+        }
     });
 }
 
@@ -1189,6 +1363,7 @@ void ParallaxEditor::updatePanelVisibility()
     show ({ &spectroZoomBox, &colourMapBox, &swatchesCustom, &floorBox, &sharpnessBox, &boostBox, &fftBox, &speedBox, &rangeBox, &tiltBox },
           open && panelPage == 1);
 
+    show ({ &scopeToneSlider, &scopeToneCyclesBox }, open && panelPage == 2 && toneSelected());
     show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSaveImageButton, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
 
     show ({ &gonioStyleBox, &gonioGainBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
@@ -1226,6 +1401,20 @@ void ParallaxEditor::closePanel()
 void ParallaxEditor::mouseDown (const juce::MouseEvent& e)
 {
     panAnchorStart = scopeViewStart;
+
+    // drag on the scope: measure (time, frequency, note and level between two points)
+    {
+        const auto plot = getScopePlotBounds();
+        const bool overPanel = settingsButton.getToggleState() && panelBounds.contains (e.getPosition());
+
+        measuring = ! overPanel && audioProcessor.settings.showScope.load() && ! e.mods.isCommandDown() && plot.contains (e.position);
+
+        if (measuring)
+        {
+            measureStart = measureEnd = e.position;
+            measureActive = false;
+        }
+    }
 
     if (settingsButton.getToggleState() && ! panelBounds.contains (e.getPosition()))
         closePanel();
@@ -1535,6 +1724,16 @@ void ParallaxEditor::resized()
         scopeTimeBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
+        if (toneSelected())
+        {
+            label (col, 2, "Tone (type Hz or a note: 55, 1.5k, A1)");
+            auto row = col.removeFromTop (22);
+            scopeToneCyclesBox.setBounds (row.removeFromRight (56));
+            row.removeFromRight (4);
+            scopeToneSlider.setBounds (row);
+            col.removeFromTop (8);
+        }
+
         {
             auto row = col.removeFromTop (16 + 24 + 8);
             auto left = row.removeFromLeft (row.getWidth() / 2 - 4);
@@ -1705,6 +1904,7 @@ void ParallaxEditor::resized()
 
     panelBounds.setHeight (pageBottom[juce::jlimit (0, 5, panelPage)] - panelBounds.getY() + 12);
     updateGearButtons();
+    updateScopeBar();
 }
 
 void ParallaxEditor::setFrozen (bool shouldFreeze)
@@ -1747,7 +1947,9 @@ void ParallaxEditor::saveScopeImage()
     {
         juce::Graphics g (image);
         g.addTransform (juce::AffineTransform::scale (scale));
+        exportingScope = true;                      // no control bar and no measurement in the picture
         drawScope (g, bounds.withZeroOrigin());
+        exportingScope = false;
     }
 
     const auto start = juce::File::getSpecialLocation (juce::File::userPicturesDirectory).getChildFile ("Mugen Parallax scope.png");
@@ -1773,6 +1975,138 @@ void ParallaxEditor::saveScopeImage()
     });
 }
 
+bool ParallaxEditor::toneSelected() const
+{
+    return audioProcessor.settings.scopeTime.load() == toneOptionIndex;
+}
+
+// the part of the scope card where the picture is drawn (no bar, no strip with the numbers)
+juce::Rectangle<float> ParallaxEditor::getScopePlotBounds() const
+{
+    auto bounds = getScopeBounds();
+
+    if (bounds.isEmpty())
+        return {};
+
+    return bounds.withTrimmedBottom (scopeBarHeight).withTrimmedLeft (30.0f);
+}
+
+// places the mini bar at the bottom of the scope card (hidden when the card is small or the panel covers it)
+void ParallaxEditor::updateScopeBar()
+{
+    const auto card = getScopeBounds();
+    const bool wanted = audioProcessor.settings.showScope.load() && ! card.isEmpty() && card.getHeight() >= 120.0f && card.getWidth() >= 330.0f;
+    scopeBarHeight = wanted ? 26.0f : 0.0f;
+
+    auto bar = wanted ? card.withTop (card.getBottom() - scopeBarHeight).reduced (8.0f, 3.0f) : juce::Rectangle<float>();
+    const bool covered = wanted && settingsButton.getToggleState() && panelBounds.toFloat().intersects (bar);
+    const bool visible = wanted && ! covered;
+
+    juce::Component* all[] = { &barLeft, &barRight, &barMono, &barStereo, &barDelta, &barWindowBox, &barGainSlider };
+
+    if (! wanted)
+    {
+        for (auto* comp : all)
+            comp->setVisible (false);
+
+        return;
+    }
+
+    auto place = bar.toNearestInt();
+    barLeft.setBounds (place.removeFromLeft (28));   place.removeFromLeft (3);
+    barRight.setBounds (place.removeFromLeft (28));  place.removeFromLeft (3);
+    barMono.setBounds (place.removeFromLeft (28));   place.removeFromLeft (3);
+    barStereo.setBounds (place.removeFromLeft (44)); place.removeFromLeft (10);
+    barDelta.setBounds (place.removeFromLeft (46));  place.removeFromLeft (10);
+    barWindowBox.setBounds (place.removeFromLeft (118)); place.removeFromLeft (10);
+    barGainSlider.setBounds (place.removeFromLeft (juce::jmin (190, place.getWidth())));
+
+    const bool gainFits = barGainSlider.getWidth() >= 100;
+
+    for (auto* comp : all)
+        comp->setVisible (visible);
+
+    barGainSlider.setVisible (visible && gainFits);
+    syncScopeBar();
+}
+
+void ParallaxEditor::syncScopeBar()
+{
+    const auto& s = audioProcessor.settings;
+    const int channel = s.scopeChannel.load();
+
+    barLeft.setToggleState (channel == 0, juce::dontSendNotification);
+    barRight.setToggleState (channel == 1, juce::dontSendNotification);
+    barMono.setToggleState (channel == 2, juce::dontSendNotification);
+    barStereo.setToggleState (channel >= 3, juce::dontSendNotification);
+    barStereo.setButtonText (channel == 3 ? "L/R 2" : (channel == 4 ? "L/R 1" : "L/R"));
+
+    const bool sideOn = audioProcessor.isSidechainActive();
+    barDelta.setToggleState (s.scopeDelta.load() != 0 && sideOn, juce::dontSendNotification);
+    barDelta.setEnabled (sideOn);
+
+    if (barWindowBox.getSelectedId() != s.scopeTime.load() + 1 && ! barWindowBox.isPopupActive())
+        barWindowBox.setSelectedId (s.scopeTime.load() + 1, juce::dontSendNotification);
+
+    if (! barGainSlider.isMouseButtonDown() && std::abs (barGainSlider.getValue() - (double) s.scopeGainDb.load()) > 0.05)
+        barGainSlider.setValue ((double) s.scopeGainDb.load(), juce::dontSendNotification);
+}
+
+// ---- settings in a file (to move a setup between computers or to share it)
+void ParallaxEditor::exportSettings()
+{
+    const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Mugen Parallax settings.mugenparallax");
+    settingsChooser = std::make_unique<juce::FileChooser> ("Save the settings to a file", start, "*.mugenparallax");
+
+    juce::Component::SafePointer<ParallaxEditor> safeThis (this);
+
+    settingsChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::warnAboutOverwriting,
+                                  [safeThis] (const juce::FileChooser& chooser)
+    {
+        auto file = chooser.getResult();
+
+        if (file == juce::File() || safeThis == nullptr)
+            return;
+
+        file = file.withFileExtension ("mugenparallax");
+        auto xml = safeThis->audioProcessor.createSettingsXml();
+        xml.writeTo (file);
+    });
+}
+
+void ParallaxEditor::importSettings()
+{
+    const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    settingsChooser = std::make_unique<juce::FileChooser> ("Choose a settings file", start, "*.mugenparallax;*.xml");
+
+    juce::Component::SafePointer<ParallaxEditor> safeThis (this);
+
+    settingsChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [safeThis] (const juce::FileChooser& chooser)
+    {
+        const auto file = chooser.getResult();
+
+        if (file == juce::File() || safeThis == nullptr)
+            return;
+
+        // check the file before changing anything
+        auto xml = juce::XmlDocument::parse (file);
+
+        if (xml == nullptr || ! xml->hasTagName ("MugenParallaxSettings"))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import settings",
+                                                    "This file is not a Mugen Parallax settings file. Nothing was changed.");
+            return;
+        }
+
+        safeThis->audioProcessor.applySettingsXml (*xml, true);
+        safeThis->syncControlsFromSettings();
+        safeThis->resized();
+        safeThis->repaint();
+    });
+}
+
 void ParallaxEditor::applyOffsetLock()
 {
     scopeOffsetSlider.setEnabled (! offsetLocked);
@@ -1784,7 +2118,7 @@ void ParallaxEditor::applyOffsetLock()
 // wheel over the scope: zoom in on the point under the mouse (up to 64x)
 void ParallaxEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    const auto bounds = getScopeBounds();
+    const auto bounds = getScopePlotBounds().withLeft (getScopeBounds().getX());
     const bool overPanel = settingsButton.getToggleState() && panelBounds.contains (e.getPosition());
 
     if (bounds.isEmpty() || ! audioProcessor.settings.showScope.load() || ! bounds.contains (e.position) || overPanel)
@@ -1843,7 +2177,30 @@ void ParallaxEditor::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    if (measuring)
+    {
+        const auto plot = getScopePlotBounds();
+        measureEnd = { juce::jlimit (plot.getX(), plot.getRight(), e.position.x), juce::jlimit (plot.getY(), plot.getBottom(), e.position.y) };
+        measureActive = measureStart.getDistanceFrom (measureEnd) > 3.0f;
+        repaint (getScopeBounds().toNearestInt());
+        return;
+    }
+
     mouseMove (e);
+}
+
+void ParallaxEditor::mouseUp (const juce::MouseEvent& e)
+{
+    juce::ignoreUnused (e);
+
+    // a click without dragging clears the measurement
+    if (measuring && measureStart.getDistanceFrom (measureEnd) <= 3.0f)
+    {
+        measureActive = false;
+        repaint (getScopeBounds().toNearestInt());
+    }
+
+    measuring = false;
 }
 
 // double-click on the analyzer: clears the peak line
@@ -1853,6 +2210,7 @@ void ParallaxEditor::mouseDoubleClick (const juce::MouseEvent& e)
     {
         scopeZoom = 1.0f;
         scopeViewStart = 0.0f;
+        measureActive = false;
     }
 
     if (getAnalyzerBounds().contains (e.position))
@@ -2060,7 +2418,7 @@ void ParallaxEditor::updateScope()
 
     // reads one sample; while frozen it comes from the copy made when Freeze was pressed
     // ring: 0 = mono sum, 1 = sidechain, 2 = left, 3 = right
-    auto read = [&] (int ring, int64_t k) -> float
+    auto readRaw = [&] (int ring, int64_t k) -> float
     {
         if (! snapValid)
             return proc.readScopeSample (ring, k);
@@ -2079,6 +2437,12 @@ void ParallaxEditor::updateScope()
         }
     };
 
+    // ring 10 + x = ring x minus the sidechain (delta)
+    auto read = [&] (int ring, int64_t k) -> float
+    {
+        return ring >= 10 ? readRaw (ring - 10, k) - readRaw (1, k) : readRaw (ring, k);
+    };
+
     // a new window length starts again at full view
     if (settings.scopeTime.load() != lastScopeTimeIdx)
     {
@@ -2093,7 +2457,8 @@ void ParallaxEditor::updateScope()
         const std::array<double, 10> signature = { (double) settings.scopeTime.load(), (double) settings.scopeFilter.load(),
                                                    (double) settings.scopeTrigger.load(), (double) settings.scopeOffsetMs.load(),
                                                    (double) settings.scopeChannel.load(), (double) scopeZoom, (double) scopeViewStart,
-                                                   proc.isSidechainActive() ? 1.0 : 0.0, 0.0, 0.0 };
+                                                   proc.isSidechainActive() ? 1.0 : 0.0, (double) settings.scopeDelta.load(),
+                                                   (double) settings.scopeToneHz.load() * 4.0 + (double) settings.scopeToneCycles.load() };
 
         if (frozenSignatureValid && signature == lastFrozenSignature)
             return;
@@ -2111,7 +2476,15 @@ void ParallaxEditor::updateScope()
     double quarters = 0.0;
     double windowSeconds;
 
-    if (option.milliseconds > 0.0)
+    const bool toneWindow = settings.scopeTime.load() == toneOptionIndex;
+    const double toneHz = (double) juce::jlimit (10.0f, 10000.0f, settings.scopeToneHz.load());
+    const int toneCycles = toneCycleCounts[juce::jlimit (0, 2, settings.scopeToneCycles.load())];
+
+    if (toneWindow)
+    {
+        windowSeconds = (double) toneCycles / toneHz;
+    }
+    else if (option.milliseconds > 0.0)
     {
         windowSeconds = option.milliseconds * 0.001;
     }
@@ -2208,9 +2581,12 @@ void ParallaxEditor::updateScope()
     const int primaryRing = channelMode == 0 ? 2 : (channelMode == 1 ? 3 : (channelMode == 2 ? 0 : 2));
 
     struct Slot { int ring; ScopeBuffer* out; bool enabled; };
-    const Slot slots[3] = { { primaryRing, &scopeData, true },
-                            { 1, &scopeDataSide, sideActive },
-                            { 3, &scopeDataR, channelMode >= 3 } };
+    const bool delta = settings.scopeDelta.load() != 0 && sideActive;          // input minus sidechain
+    const int deltaShift = delta ? 10 : 0;
+
+    const Slot slots[3] = { { primaryRing + deltaShift, &scopeData, true },
+                            { 1, &scopeDataSide, sideActive && ! delta },
+                            { 3 + deltaShift, &scopeDataR, channelMode >= 3 } };
 
     const int64_t filledView = juce::jlimit<int64_t> (0, viewLen, filledRaw - viewOffset);
 
@@ -2395,10 +2771,10 @@ void ParallaxEditor::updateScope()
             }
         };
 
-        computeTint (primaryRing, scopeTintA);
+        computeTint (primaryRing + deltaShift, scopeTintA);
 
         if (channelMode >= 3)
-            computeTint (3, scopeTintB);
+            computeTint (3 + deltaShift, scopeTintB);
 
         scopeTintValid = true;
     }
@@ -2406,8 +2782,9 @@ void ParallaxEditor::updateScope()
     scopeCount = count;
     scopeFilled = juce::jlimit (0, count, filledOut);
     scopeSynced = beatSynced;
-    scopeSideActive = sideActive;
-    scopeLabel = option.label;
+    scopeSideActive = sideActive && ! delta;
+    scopeDeltaShown = delta;
+    scopeLabel = toneWindow ? juce::String (toneHz, toneHz < 100.0 ? 1 : 0) + " Hz x" + juce::String (toneCycles) : juce::String (option.label);
     scopeLimited = tooLong;
     scopeWindowSeconds = (double) viewLen / fs;
     scopeViewStartSeconds = (double) viewOffset / fs;
@@ -2859,6 +3236,17 @@ void ParallaxEditor::timerCallback()
     if (settings.showScope.load())
         updateScope();
 
+    if (settings.showScope.load())
+        syncScopeBar();
+
+    // the tone controls only show up when that window is chosen
+    if (toneSelected() != lastToneSelected)
+    {
+        lastToneSelected = toneSelected();
+        resized();
+        updatePanelVisibility();
+    }
+
     // the offset padlock closes by itself ten seconds after the last change
     if (! offsetLocked && lastOffsetChange != 0 && juce::Time::getMillisecondCounter() - lastOffsetChange > 10000u)
     {
@@ -3204,6 +3592,8 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     const auto colourInput = juce::Colour (s.scopeColour.load());
     const auto colourSide  = juce::Colour (s.scopeColourSide.load());
     const int mode = juce::jlimit (0, 4, scopeModeShown);       // 0 L, 1 R, 2 mono, 3 L/R two lanes, 4 L/R one lane
+    const float barHeight = exportingScope ? 0.0f : scopeBarHeight;
+    const auto plotArea = area.withTrimmedBottom (barHeight);   // the mini bar sits under it
 
     g.setColour (juce::Colours::black);
     g.fillRoundedRectangle (area, 8.0f);
@@ -3223,6 +3613,9 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
                                                                                  : "  " + scopeFreeLabel))
                          + (filterIndex == 0 ? juce::String ("   real signal")
                                              : "   low-pass " + juce::String ((int) ParallaxProcessor::scopeCutoffs[filterIndex]) + " Hz");
+
+    if (scopeDeltaShown)
+        title += "   DELTA: input - sidechain";
 
     if (scopeZoomShown > 1.01f)
         title += "   ZOOM x" + juce::String (scopeZoomShown, scopeZoomShown < 10.0f ? 1 : 0) + "  (double-click: back)";
@@ -3269,7 +3662,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
         }
         else
         {
-            entry (mode == 0 ? "Left" : (mode == 1 ? "Right" : (mode == 3 ? "L / R" : "Input")), colourInput, tinted);
+            entry (scopeDeltaShown ? "Delta" : (mode == 0 ? "Left" : (mode == 1 ? "Right" : (mode == 3 ? "L / R" : "Input"))), colourInput, tinted);
         }
     }
 
@@ -3277,10 +3670,29 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     {
         g.setColour (juce::Colour (0xffffb84a));
         g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
-        g.drawText ("FROZEN", area.toNearestInt().reduced (8, 4).removeFromBottom (14), juce::Justification::centredRight);
+        g.drawText ("FROZEN", plotArea.toNearestInt().reduced (8, 4).removeFromBottom (14), juce::Justification::centredRight);
     }
 
     const float gainLinear = std::pow (10.0f, juce::jlimit (-36.0f, 36.0f, s.scopeGainDb.load()) / 20.0f);
+
+    // where the lanes are (the mouse measurement needs it)
+    if (! exportingScope)
+    {
+        scopeGainLinearShown = gainLinear;
+        scopeLaneCount = (mode == 3) ? 2 : 1;
+
+        if (mode == 3)
+        {
+            auto top = plotArea;
+            auto bottom = top.removeFromBottom (plotArea.getHeight() * 0.5f);
+            scopeLanes = { top, bottom };
+        }
+        else
+        {
+            scopeLanes = { plotArea, plotArea };
+        }
+    }
+
     const float thickness = juce::jmax (1.2f, s.lineThickness.load());
 
 
@@ -3562,8 +3974,8 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
     if (mode == 3)
     {
-        auto top = area;
-        auto bottom = top.removeFromBottom (area.getHeight() * 0.5f);
+        auto top = plotArea;
+        auto bottom = top.removeFromBottom (plotArea.getHeight() * 0.5f);
 
         drawLane (top, true, "L", withSide ({ { &scopeData, colourInput, true, &scopeTintA } }));
         drawLane (bottom, false, "R", withSide ({ { &scopeDataR, colourInput, true, &scopeTintB } }));
@@ -3573,11 +3985,60 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     }
     else if (mode == 4)
     {
-        drawLane (area, true, "", withSide ({ { &scopeData, colourLeft, true, &scopeTintA }, { &scopeDataR, colourRight, true, &scopeTintB } }));
+        drawLane (plotArea, true, "", withSide ({ { &scopeData, colourLeft, true, &scopeTintA }, { &scopeDataR, colourRight, true, &scopeTintB } }));
     }
     else
     {
-        drawLane (area, true, "", withSide ({ { &scopeData, colourInput, true, &scopeTintA } }));
+        drawLane (plotArea, true, "", withSide ({ { &scopeData, colourInput, true, &scopeTintA } }));
+    }
+
+    // measurement: drag with the mouse to read the time, frequency, note and level between two points
+    if (measureActive && ! exportingScope)
+    {
+        const auto plotX = plotArea.withTrimmedLeft (30.0f);
+        const float dx = std::abs (measureEnd.x - measureStart.x);
+        const double seconds = (double) dx / (double) juce::jmax (1.0f, plotX.getWidth()) * scopeWindowSeconds;
+
+        auto levelAt = [&] (juce::Point<float> p, double& db)
+        {
+            const auto& lane = (scopeLaneCount == 2 && p.y > scopeLanes[1].getY()) ? scopeLanes[1] : scopeLanes[0];
+            const float half = lane.getHeight() * 0.5f - 8.0f;
+            const float value = (lane.getCentreY() - p.y) / juce::jmax (1.0f, half * scopeGainLinearShown);
+            db = std::abs (value) > 1.0e-5f ? 20.0 * std::log10 (std::abs (value)) : -100.0;
+        };
+
+        double dbStart = 0.0, dbEnd = 0.0;
+        levelAt (measureStart, dbStart);
+        levelAt (measureEnd, dbEnd);
+
+        juce::String text;
+        if (seconds > 0.0)
+        {
+            const double hz = 1.0 / seconds;
+            text = (seconds >= 1.0 ? juce::String (seconds, 2) + " s" : juce::String (seconds * 1000.0, 2) + " ms")
+                   + "   " + juce::String (hz, hz < 100.0 ? 1 : 0) + " Hz   " + noteNameFor (hz) + "   ";
+        }
+
+        text += juce::String (dbEnd, 1) + " dBFS   (" + juce::String (dbEnd - dbStart, 1) + " dB)";
+
+        g.setColour (juce::Colours::white.withAlpha (0.55f));
+        g.drawVerticalLine ((int) measureStart.x, plotArea.getY() + 2.0f, plotArea.getBottom() - 2.0f);
+        g.drawVerticalLine ((int) measureEnd.x, plotArea.getY() + 2.0f, plotArea.getBottom() - 2.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        g.drawLine (measureStart.x, measureStart.y, measureEnd.x, measureEnd.y, 1.2f);
+        g.fillEllipse (measureStart.x - 3.0f, measureStart.y - 3.0f, 6.0f, 6.0f);
+        g.fillEllipse (measureEnd.x - 3.0f, measureEnd.y - 3.0f, 6.0f, 6.0f);
+
+        g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
+        const float width = (float) juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (11.0f)), text) + 16.0f;
+        juce::Rectangle<float> box (juce::jlimit (area.getX() + 4.0f, area.getRight() - width - 4.0f, measureEnd.x + 10.0f),
+                                    juce::jlimit (area.getY() + 4.0f, area.getBottom() - 24.0f - barHeight, measureEnd.y - 28.0f), width, 20.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.drawRoundedRectangle (box, 4.0f, 1.0f);
+        g.setColour (juce::Colours::white);
+        g.drawText (text, box.toNearestInt(), juce::Justification::centred);
     }
 }
 

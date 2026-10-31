@@ -214,6 +214,9 @@ public:
         std::atomic<int>      scopeChannel    { 2 };            // scope: 0 left, 1 right, 2 mono, 3 L/R in two lanes, 4 L/R in one lane
         std::atomic<int>      scopeTint       { 0 };            // scope: 1 = colour of the wave follows its frequency content
         std::atomic<float>    scopeGlow       { 0.0f };         // scope: phosphor-style glow, 0 ... 1
+        std::atomic<int>      scopeDelta      { 0 };            // scope: 1 = draw input minus sidechain
+        std::atomic<float>    scopeToneHz     { 55.0f };        // scope window by tone: frequency
+        std::atomic<int>      scopeToneCycles { 1 };            // scope window by tone: 0 = x1, 1 = x2, 2 = x4 cycles
         std::atomic<int>      scopeClip       { 1 };            // scope: red clip indicators (0 = off)
         std::atomic<float>    scopeOffsetMs   { 0.0f };         // scope: shifts the picture in time (beat sync), -100 ... +100 ms
         std::atomic<uint32_t> scopeColour     { 0xff35e0c2 };   // scope: input (bass)

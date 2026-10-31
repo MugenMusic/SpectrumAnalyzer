@@ -239,6 +239,7 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
     static constexpr int maxFftSize = ParallaxProcessor::maxFftSize;
@@ -364,6 +365,34 @@ private:
 
     std::unique_ptr<juce::FileChooser> imageChooser;
     void saveScopeImage();
+
+    // mini control bar inside the scope card
+    juce::TextButton barLeft { "L" }, barRight { "R" }, barMono { "M" }, barStereo { "L/R" }, barDelta { "Delta" };
+    juce::ComboBox barWindowBox;
+    juce::Slider barGainSlider;
+    float scopeBarHeight = 0.0f;
+    void updateScopeBar();
+    void syncScopeBar();
+    juce::Rectangle<float> getScopePlotBounds() const;
+
+    // tone window (free-run set by a frequency or a note)
+    juce::Slider scopeToneSlider;
+    juce::ComboBox scopeToneCyclesBox;
+    bool lastToneSelected = false;
+    bool toneSelected() const;
+
+    // measuring with the mouse: drag on the scope
+    bool measuring = false, measureActive = false;
+    juce::Point<float> measureStart, measureEnd;
+    std::array<juce::Rectangle<float>, 2> scopeLanes {};
+    int scopeLaneCount = 1;
+    float scopeGainLinearShown = 1.0f;
+    bool scopeDeltaShown = false;
+    bool exportingScope = false;
+
+    std::unique_ptr<juce::FileChooser> settingsChooser;
+    void exportSettings();
+    void importSettings();
 
     bool offsetLocked = false;
     juce::uint32 lastOffsetChange = 0;

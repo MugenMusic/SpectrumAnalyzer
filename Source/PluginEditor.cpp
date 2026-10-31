@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.14";
+    constexpr const char* pluginVersionText = "v0.9.15";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -705,8 +705,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeSchemeBox.addItem ("Neon (cyan - pink)", 2);
     scopeSchemeBox.addItem ("Sunset (orange - purple)", 3);
     scopeSchemeBox.addItem ("Mono (white - grey)", 4);
-    scopeSchemeBox.addItem ("Custom", 5);
-    scopeSchemeBox.setSelectedId (juce::jlimit (0, 4, s.scopeScheme.load()) + 1, juce::dontSendNotification);
+    scopeSchemeBox.setSelectedId (juce::jlimit (0, 3, s.scopeScheme.load()) + 1, juce::dontSendNotification);
     scopeSchemeBox.onChange = [this] { audioProcessor.settings.scopeScheme = scopeSchemeBox.getSelectedId() - 1; scopeTintValid = false; };
     addChildComponent (scopeSchemeBox);
 
@@ -754,8 +753,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     gonioSchemeBox.addItem ("Neon (cyan - pink)", 2);
     gonioSchemeBox.addItem ("Sunset (orange - purple)", 3);
     gonioSchemeBox.addItem ("Mono (white - grey)", 4);
-    gonioSchemeBox.addItem ("Custom", 5);
-    gonioSchemeBox.setSelectedId (juce::jlimit (0, 4, s.gonioScheme.load()) + 1, juce::dontSendNotification);
+    gonioSchemeBox.setSelectedId (juce::jlimit (0, 3, s.gonioScheme.load()) + 1, juce::dontSendNotification);
     gonioSchemeBox.onChange = [this] { audioProcessor.settings.gonioScheme = gonioSchemeBox.getSelectedId() - 1; };
     addChildComponent (gonioSchemeBox);
 
@@ -788,7 +786,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     corrSchemeBox.addItem ("Classic (red - green)", 1);
     corrSchemeBox.addItem ("Neon (pink - cyan)", 2);
     corrSchemeBox.addItem ("Sunset (purple - orange)", 3);
-    corrSchemeBox.addItem ("Custom (2 colors)", 4);
+    corrSchemeBox.addItem ("Mono (grey - white)", 4);
     corrSchemeBox.setSelectedId (juce::jlimit (0, 3, s.corrScheme.load()) + 1, juce::dontSendNotification);
     corrSchemeBox.onChange = [this] { audioProcessor.settings.corrScheme = corrSchemeBox.getSelectedId() - 1; };
     addChildComponent (corrSchemeBox);
@@ -906,7 +904,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     loudSchemeBox.addItem ("Classic (blue - green - red)", 1);
     loudSchemeBox.addItem ("Neon (purple - cyan - pink)", 2);
     loudSchemeBox.addItem ("Sunset (purple - orange - red)", 3);
-    loudSchemeBox.addItem ("Custom (3 colors)", 4);
+    loudSchemeBox.addItem ("Mono (grey - white - red)", 4);
     loudSchemeBox.setSelectedId (juce::jlimit (0, 3, s.loudScheme.load()) + 1, juce::dontSendNotification);
     loudSchemeBox.onChange = [this] { audioProcessor.settings.loudScheme = loudSchemeBox.getSelectedId() - 1; };
     addChildComponent (loudSchemeBox);
@@ -1097,9 +1095,9 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     corrSpeedBox.setTooltip ("How fast the correlation meter reacts");
     gonioViewBox.setTooltip ("Lissajous: the classic goniometer. Polar: the same picture folded into a half circle. Polar level: a shape that shows how much sound comes from each direction");
     gonioPersistBox.setTooltip ("How long the trail of the sound stays on the screen");
-    gonioSchemeBox.setTooltip ("Colors of the goniometer: pick a scheme, or Custom to choose your own");
+    gonioSchemeBox.setTooltip ("Colors of the goniometer");
     anaSchemeBox.setTooltip ("Colors of the spectrum analyzer: pick a scheme, or Custom to choose your own");
-    scopeSchemeBox.setTooltip ("Colors of the scope: pick a scheme, or Custom to choose your own");
+    scopeSchemeBox.setTooltip ("Colors of the scope");
     corrSchemeBox.setTooltip ("Colors of the correlation meter and its graph");
     swatchesCorrNeg.setTooltip ("Color for a signal out of phase (negative correlation)");
     swatchesCorrPos.setTooltip ("Color for a signal in phase (positive correlation)");
@@ -1171,25 +1169,25 @@ juce::Colour ParallaxEditor::analyzerColour() const
 juce::Colour ParallaxEditor::scopeInputColour() const
 {
     const int scheme = audioProcessor.settings.scopeScheme.load();
-    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][1][0]) : juce::Colour (audioProcessor.settings.scopeColour.load());
+    return juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][1][0]);
 }
 
 juce::Colour ParallaxEditor::scopeSideColour() const
 {
     const int scheme = audioProcessor.settings.scopeScheme.load();
-    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][1][1]) : juce::Colour (audioProcessor.settings.scopeColourSide.load());
+    return juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][1][1]);
 }
 
 juce::Colour ParallaxEditor::gonioMainColour() const
 {
     const int scheme = audioProcessor.settings.gonioScheme.load();
-    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][2][0]) : juce::Colour (audioProcessor.settings.gonioColour.load());
+    return juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][2][0]);
 }
 
 juce::Colour ParallaxEditor::gonioAccentColour() const
 {
     const int scheme = audioProcessor.settings.gonioScheme.load();
-    return scheme < 4 ? juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][2][1]) : gonioMainColour().brighter (0.6f);
+    return juce::Colour (schemeTable[juce::jlimit (0, 3, scheme)][2][1]);
 }
 
 void ParallaxEditor::enforceScopeColours()
@@ -1267,9 +1265,9 @@ void ParallaxEditor::syncControlsFromSettings()
     gonioStyleBox.setSelectedId (juce::jlimit (0, 2, s.gonioStyle.load()) + 1, quiet);
     gonioViewBox.setSelectedId (juce::jlimit (0, 2, s.gonioView.load()) + 1, quiet);
     gonioPersistBox.setSelectedId (juce::jlimit (0, 2, s.gonioPersist.load()) + 1, quiet);
-    gonioSchemeBox.setSelectedId (juce::jlimit (0, 4, s.gonioScheme.load()) + 1, quiet);
+    gonioSchemeBox.setSelectedId (juce::jlimit (0, 3, s.gonioScheme.load()) + 1, quiet);
     anaSchemeBox.setSelectedId (juce::jlimit (0, 4, s.anaScheme.load()) + 1, quiet);
-    scopeSchemeBox.setSelectedId (juce::jlimit (0, 4, s.scopeScheme.load()) + 1, quiet);
+    scopeSchemeBox.setSelectedId (juce::jlimit (0, 3, s.scopeScheme.load()) + 1, quiet);
     gonioGainBox.setSelectedId (juce::jlimit (0, 4, s.gonioGain.load()) + 1, quiet);
     swatchesGonio.setSelectedFromColour (juce::Colour (s.gonioColour.load()));
     corrSpeedBox.setSelectedId (juce::jlimit (0, 2, s.corrSpeed.load()) + 1, quiet);
@@ -1471,14 +1469,14 @@ void ParallaxEditor::updatePanelVisibility()
           open && panelPage == 1);
 
     show ({ &scopeToneSlider, &scopeToneCyclesBox }, open && panelPage == 2 && toneSelected());
-    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSchemeBox, &scopeSaveImageButton, &swatchesScopeA, &swatchesScopeB }, open && panelPage == 2);
+    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSchemeBox, &scopeSaveImageButton }, open && panelPage == 2);
 
-    show ({ &gonioStyleBox, &gonioGainBox, &gonioViewBox, &gonioPersistBox, &gonioSchemeBox, &swatchesGonio, &corrSpeedBox, &corrSchemeBox, &swatchesCorrNeg, &swatchesCorrPos },
+    show ({ &gonioStyleBox, &gonioGainBox, &gonioViewBox, &gonioPersistBox, &gonioSchemeBox, &corrSpeedBox, &corrSchemeBox },
           open && panelPage == 3);
 
     show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &anaSchemeBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton, &anaSlopeBox, &anaAverageBox, &anaAvgResetButton, &anaSourceBox }, open && panelPage == 4);
 
-    show ({ &loudTargetBox, &loudRangeBox, &loudSchemeBox, &swatchesLoudLow, &swatchesLoudTarget, &swatchesLoudOver },
+    show ({ &loudTargetBox, &loudRangeBox, &loudSchemeBox },
           open && panelPage == 5);
 
     resized();
@@ -1895,12 +1893,8 @@ void ParallaxEditor::resized()
             scopeSchemeBox.setBounds (row.removeFromTop (24));
         }
 
-        scopeSaveImageButton.setBounds (col.getRight() - 92, col.getY() - 1, 92, 18);
-        label (col, 2, "Custom colours (input / sidechain)");
-        swatchesScopeA.setBounds (col.removeFromTop (24));
-        col.removeFromTop (4);
-        swatchesScopeB.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
+        scopeSaveImageButton.setBounds (col.getX(), col.getY(), 110, 22);
+        col.removeFromTop (30);
 
         scopeHintRect = col.removeFromTop (44);
         pageBottom[2] = col.getY();
@@ -1934,8 +1928,6 @@ void ParallaxEditor::resized()
 
         label (col, 3, "Goniometer colours");
         gonioSchemeBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (4);
-        swatchesGonio.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
         label (col, 3, "Correlation speed");
@@ -1946,10 +1938,6 @@ void ParallaxEditor::resized()
         corrSchemeBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
-        label (col, 3, "Custom: out of phase / in phase");
-        swatchesCorrNeg.setBounds (col.removeFromTop (24));
-        col.removeFromTop (4);
-        swatchesCorrPos.setBounds (col.removeFromTop (24));
         pageBottom[3] = col.getY();
     }
 
@@ -2020,14 +2008,6 @@ void ParallaxEditor::resized()
 
         label (col, 5, "Meter colors");
         loudSchemeBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
-
-        label (col, 5, "Custom: below / on target / above");
-        swatchesLoudLow.setBounds (col.removeFromTop (24));
-        col.removeFromTop (4);
-        swatchesLoudTarget.setBounds (col.removeFromTop (24));
-        col.removeFromTop (4);
-        swatchesLoudOver.setBounds (col.removeFromTop (24));
         pageBottom[5] = col.getY();
     }
 
@@ -3695,7 +3675,7 @@ juce::Colour ParallaxEditor::corrColourFor (float c) const
 
     if (scheme == 1)      { negative = juce::Colour (0xffff4fb8); positive = juce::Colour (0xff3ad0ff); }   // neon
     else if (scheme == 2) { negative = juce::Colour (0xff8a5cff); positive = juce::Colour (0xffff9a3c); }   // sunset
-    else                  { negative = juce::Colour (s.corrColourNeg.load()); positive = juce::Colour (s.corrColourPos.load()); }
+    else                  { negative = juce::Colour (0xff9a9a9a); positive = juce::Colour (0xffffffff); }   // mono
 
     return negative.interpolatedWith (positive, juce::jlimit (0.0f, 1.0f, (c + 1.0f) * 0.5f));
 }
@@ -3726,8 +3706,7 @@ juce::Colour ParallaxEditor::loudColourFor (float lufs, float referenceOverride)
     if (scheme == 0)      { low = juce::Colour (0xff3aa0ff); target = juce::Colour (0xff3ddc84); over = juce::Colour (0xffff4d4d); }   // classic
     else if (scheme == 1) { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xff3ad0ff); over = juce::Colour (0xffff4fb8); }   // neon
     else if (scheme == 2) { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xffff9a3c); over = juce::Colour (0xffff3b3b); }   // sunset
-    else                  { low = juce::Colour (s.loudColourLow.load()); target = juce::Colour (s.loudColourTarget.load());
-                            over = juce::Colour (s.loudColourOver.load()); }
+    else                  { low = juce::Colour (0xff6a6a6a); target = juce::Colour (0xffffffff); over = juce::Colour (0xffff4d4d); }   // mono
 
     const int targetIndex = juce::jlimit (0, 5, s.loudTarget.load());
     float reference = targetIndex > 0 ? loudTargets[targetIndex] : -14.0f;
@@ -5424,6 +5403,36 @@ void ParallaxEditor::paint (juce::Graphics& g)
         const float spacing = 14.0f;
         const float startX = (float) getWidth() - 116.0f - 66.0f - 8.0f - 8.0f * spacing;
         const juce::Rectangle<float> titleBounds (startX, 4.0f, 8.0f * spacing, 26.0f);
+
+        // symbol of the name: nested diamonds at different depths; they slide with the mouse like the letters
+        {
+            const float size = 11.0f;
+            const float lx = startX - 20.0f, ly = 17.0f;
+
+            auto diamond = [] (float x, float y, float r)
+            {
+                juce::Path p;
+                p.startNewSubPath (x, y - r);
+                p.lineTo (x + r, y);
+                p.lineTo (x, y + r);
+                p.lineTo (x - r, y);
+                p.closeSubPath();
+                return p;
+            };
+
+            const juce::Rectangle<float> logoBounds (lx - size, ly - size, size * 2.0f, size * 2.0f);
+            const float px0 = titleParallax.x, py0 = titleParallax.y;
+
+            g.setColour (juce::Colours::white.withAlpha (0.22f));
+            g.strokePath (diamond (lx - px0 * 0.6f, ly - py0 * 0.4f, size), juce::PathStrokeType (1.0f));
+            g.setColour (juce::Colours::white.withAlpha (0.45f));
+            g.strokePath (diamond (lx - px0 * 0.2f, ly - py0 * 0.1f, size * 0.72f), juce::PathStrokeType (1.2f));
+
+            g.setGradientFill (makeColourMapGradient (logoBounds, 1.0f));
+            g.fillPath (diamond (lx + px0 * 0.5f, ly + py0 * 0.4f, size * 0.42f));
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.fillEllipse (lx + px0 * 0.5f - 1.5f, ly + py0 * 0.4f - 1.5f, 3.0f, 3.0f);
+        }
 
         g.setFont (juce::FontOptions (15.0f).withStyle ("Bold"));
 

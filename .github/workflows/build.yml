@@ -35,7 +35,7 @@ jobs:
           codesign --force --deep -s - "$VST"
 
           # zip simples (como antes)
-          (cd "$(dirname "$VST")" && zip -r -y "$GITHUB_WORKSPACE/SpectrumAnalyzer-Mac-VST3.zip" "$(basename "$VST")")
+          (cd "$(dirname "$VST")" && zip -r -y "$GITHUB_WORKSPACE/Mugen-Parallax-Mac-VST3.zip" "$(basename "$VST")")
 
           # instalador .pkg
           rm -rf pkgroot && mkdir pkgroot
@@ -70,7 +70,7 @@ jobs:
           Write-Host "Versao $version"
 
           # zip simples (como antes)
-          Compress-Archive -Path "build/SpectrumAnalyzer_artefacts/Release/VST3/*" -DestinationPath SpectrumAnalyzer-Windows-VST3.zip
+          Compress-Archive -Path "build/SpectrumAnalyzer_artefacts/Release/VST3/*" -DestinationPath Mugen-Parallax-Windows-VST3.zip
 
           # instalador (Inno Setup)
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -82,8 +82,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SpectrumAnalyzer-${{ matrix.name }}
+          name: Mugen-Parallax-${{ matrix.name }}
           path: |
-            SpectrumAnalyzer-*-VST3.zip
+            Mugen-Parallax-*-VST3.zip
             MugenParallax-*-Mac.dmg
             MugenParallax-*-Windows-Setup.exe

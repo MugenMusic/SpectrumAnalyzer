@@ -1,0 +1,69 @@
+<html><head><meta charset="utf-8"><title>Mugen Parallax Manual</title></head><body><style>
+body{font-family:Helvetica,Arial,sans-serif;font-size:11.5pt;line-height:1.45;color:#1b1f24;margin:0}
+h1{font-size:26pt;margin:0 0 4px}h2{font-size:15pt;border-bottom:2px solid #35e0c2;padding-bottom:3px;margin-top:26px}
+h3{font-size:12pt;margin:16px 0 4px}code{background:#eef1f4;padding:1px 4px;border-radius:3px}
+.sub{color:#5b6672;margin-bottom:18px}table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #cfd6dd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#eef1f4}
+.note{background:#f3fbf9;border-left:4px solid #35e0c2;padding:7px 10px;margin:10px 0}
+</style>
+<h1>Mugen Parallax</h1><div class="sub">Manual &middot; VST3 para Windows e macOS</div>
+
+<h2>1. O que &eacute;</h2>
+<p>O Mugen Parallax mostra-te o som: um <b>analisador de espectro</b>, um <b>espectrograma</b>, um <b>scope</b>, um <b>goni&oacute;metro</b> com <b>correl&oacute;metro</b>, e um <b>medidor de loudness</b> (LUFS). Podes ligar ou desligar cada um, para a janela mostrar s&oacute; o que precisas.</p>
+<div class="note">O plugin s&oacute; <b>olha</b> para o &aacute;udio. N&atilde;o altera o som e n&atilde;o acrescenta lat&ecirc;ncia.</div>
+
+<h2>2. Instala&ccedil;&atilde;o</h2>
+<h3>Windows</h3>
+<ol><li>Fecha a DAW.</li><li>Executa <code>MugenParallax-...-Windows-Setup.exe</code> e segue os passos. Se o Windows mostrar <i>"O Windows protegeu o computador"</i>, clica em <b>Mais informa&ccedil;&otilde;es</b> e depois em <b>Executar mesmo assim</b>.</li><li>O plugin fica em <code>C:\Program Files\Common Files\VST3</code>.</li><li>Abre a DAW e reanalisa (rescan) os plugins.</li></ol>
+<h3>macOS (Apple Silicon e Intel)</h3>
+<ol><li>Fecha a DAW.</li><li>Abre o <code>.dmg</code> e faz duplo clique em <code>MugenParallax-...-Mac.pkg</code>. Se o macOS recusar, clica com o bot&atilde;o direito no ficheiro, escolhe <b>Abrir</b> e depois <b>Abrir</b> outra vez.</li><li>Segue os passos. O Mac pede a tua palavra-passe.</li><li>O plugin fica em <code>/Library/Audio/Plug-Ins/VST3</code>.</li><li>Abre a DAW e reanalisa os plugins.</li></ol>
+<h3>Desinstalar</h3>
+<p>Windows: Defini&ccedil;&otilde;es &gt; Aplica&ccedil;&otilde;es &gt; <i>Mugen Parallax (VST3)</i> &gt; Desinstalar. macOS: apaga <code>/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3</code>.</p>
+
+<h2>3. Usar na DAW</h2>
+<ul><li><b>Ableton Live (11 ou mais recente):</b> Preferences &gt; Plug-ins &gt; liga <i>Use VST3 System Folders</i> e carrega em <i>Rescan</i>. Arrasta o <i>Mugen Parallax</i> para a pista master.</li>
+<li><b>Bitwig, Reaper, Cubase, Studio One:</b> reanalisa os plugins e adiciona-o como efeito.</li></ul>
+<p>Funciona em pistas mono e est&eacute;reo. Tem tamb&eacute;m uma <b>entrada de sidechain</b> opcional, usada pelo scope (ver abaixo).</p>
+
+<h2>4. A janela</h2>
+<p>Os bot&otilde;es de cima ligam ou desligam cada sec&ccedil;&atilde;o: <b>Analyzer</b>, <b>Spectrogram</b>, <b>Scope</b>, <b>Phase</b> (goni&oacute;metro e correl&oacute;metro), <b>Loudness</b>. <b>Freeze</b> pára as imagens para as veres com calma. <b>Presets</b> carrega aspetos e configura&ccedil;&otilde;es prontos. Cada sec&ccedil;&atilde;o tem a sua engrenagem para as defini&ccedil;&otilde;es, e o bot&atilde;o <b>Settings</b> abre o aspeto geral.</p>
+<p>Quando s&oacute; uma sec&ccedil;&atilde;o est&aacute; ligada, a janela pode ficar muito mais pequena. Arrasta o canto da janela.</p>
+
+<h2>5. As sec&ccedil;&otilde;es</h2>
+<h3>Spectrum Analyzer</h3>
+<p>O n&iacute;vel de cada frequ&ecirc;ncia. Defini&ccedil;&otilde;es: fonte (Mid, Side, Both ou Stereo), resolu&ccedil;&atilde;o (mais detalhe mostra melhor os graves mas reage mais devagar), smoothing (desligado por defeito), peak hold (Off, Fast, Medium, Slow, Hold forever), slope (inclina a curva para comparar com m&uacute;sicas comerciais), m&eacute;dia de longo prazo, curva de refer&ecirc;ncia guardada, preenchimento e cores.</p>
+<h3>Spectrogram</h3>
+<p>As frequ&ecirc;ncias ao longo do tempo, com a cor a mostrar o n&iacute;vel. Escolhe o mapa de cores, o zoom e a nitidez nas defini&ccedil;&otilde;es.</p>
+<h3>Scope</h3>
+<p>A forma de onda real. Com a DAW a tocar, a imagem pode ficar presa &agrave; grelha do ritmo, e cada kick aparece sempre no mesmo s&iacute;tio. Usa a barra debaixo do scope:</p>
+<table><tr><th>Controlo</th><th>O que faz</th></tr>
+<tr><td>L / R / M / L/R</td><td>Mostra o lado esquerdo, o direito, a soma mono, ou os dois lados.</td></tr>
+<tr><td>&Delta;</td><td>Mostra a diferen&ccedil;a entre a entrada e o sidechain, quando h&aacute; sidechain ligado.</td></tr>
+<tr><td>Janela de tempo</td><td>Quanto tempo &eacute; mostrado (por exemplo um n&uacute;mero de tempos).</td></tr>
+<tr><td>Gain</td><td>Faz a imagem maior ou mais pequena. Nunca altera o som.</td></tr>
+<tr><td>Offset</td><td>Move a imagem no tempo (milissegundos), para alinhar o kick e o bass. Duplo clique volta a 0.</td></tr></table>
+<p><b>Kick no sidechain.</b> Envia o kick para a entrada de sidechain do plugin na DAW. O kick aparece na segunda cor, por cima do bass na cor principal. As defini&ccedil;&otilde;es do scope t&ecirc;m ainda <i>Save PNG</i>, que guarda a imagem.</p>
+<p>O bot&atilde;o <b>Auto</b> (defini&ccedil;&otilde;es do scope) &eacute; experimental. Tenta medir o atraso do kick sozinho; com breaks e kicks fora da grelha pode errar, por isso vem desligado. Usa o <b>Offset</b>.</p>
+<h3>Goni&oacute;metro</h3>
+<p>A imagem est&eacute;reo. Vistas: Lissajous, Polar (meio c&iacute;rculo) e Polar level. Estilos: Dots, Lines e Density. Tem persist&ecirc;ncia, ganho (com Auto) e leituras de largura e equil&iacute;brio.</p>
+<h3>Correl&oacute;metro</h3>
+<p>+1 quer dizer que os dois lados s&atilde;o iguais (mono), 0 que n&atilde;o t&ecirc;m rela&ccedil;&atilde;o, e perto de -1 que os lados se anulam (problema em mono). Mostra tamb&eacute;m a correla&ccedil;&atilde;o dos graves, m&eacute;dios e agudos.</p>
+<h3>Loudness</h3>
+<p>Loudness momentary, short-term e integrated em LUFS, loudness range, true peak e PLR. Escolhe um alvo (por exemplo -14 LUFS para streaming); os medidores mudam de cor abaixo, no alvo e acima. <i>Reset</i> recome&ccedil;a a medi&ccedil;&atilde;o.</p>
+
+<h2>6. Aspeto</h2>
+<ul><li><b>Tema da janela</b> (Settings &gt; Look): Graphite, Pure black, Midnight blue, Dark purple, e quatro temas <b>Noir</b> (preto puro com bordas neon verde, laranja, roxo ou amarelo).</li>
+<li><b>Esquemas de cores</b>: o Analyzer, o Scope, o Goni&oacute;metro, o Correl&oacute;metro e o Loudness t&ecirc;m cada um a sua lista (Classic, Neon, Sunset, Mono, Aurora, Ember, Ocean, Orchid, Toxic, Voltage), para cada ferramenta ter uma cor diferente. O Analyzer tem tamb&eacute;m uma cor Custom.</li>
+<li><b>Ficheiro de defini&ccedil;&otilde;es</b>: podes guardar a tua configura&ccedil;&atilde;o num ficheiro e carreg&aacute;-la noutro computador.</li></ul>
+
+<h2>7. Problemas</h2>
+<table><tr><th>Problema</th><th>Solu&ccedil;&atilde;o</th></tr>
+<tr><td>A DAW n&atilde;o mostra o plugin</td><td>Reanalisa os plugins. V&ecirc; se a DAW usa as pastas VST3 do sistema (Ableton: Preferences &gt; Plug-ins). Reinicia a DAW.</td></tr>
+<tr><td>O Mac diz que o plugin est&aacute; "danificado" ou bloqueado</td><td>Instala com o <code>.pkg</code> (resolve isto). Ou abre o Terminal e corre: <code>xattr -cr "/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3"</code></td></tr>
+<tr><td>O Mac n&atilde;o abre o .pkg</td><td>Bot&atilde;o direito no .pkg &gt; Abrir &gt; Abrir. Ou vai a Defini&ccedil;&otilde;es do Sistema &gt; Privacidade e Seguran&ccedil;a e clica em <i>Abrir mesmo assim</i>.</td></tr>
+<tr><td>O Windows bloqueia o instalador</td><td>Clica em <i>Mais informa&ccedil;&otilde;es</i> e depois em <i>Executar mesmo assim</i>.</td></tr>
+<tr><td>O scope n&atilde;o fica parado</td><td>A liga&ccedil;&atilde;o ao ritmo precisa da DAW a tocar e a enviar o tempo. Escolhe um trigger nas defini&ccedil;&otilde;es do scope, ou usa o trigger de zero-crossing.</td></tr>
+<tr><td>A imagem est&aacute; vazia</td><td>V&ecirc; se a pista tem som e se o Freeze est&aacute; desligado.</td></tr></table>
+
+<h2>8. Apoio</h2>
+<p>Escreve para o endere&ccedil;o que recebeste com a compra. Diz qual &eacute; a tua DAW, o teu sistema operativo e o n&uacute;mero de vers&atilde;o que aparece no canto do plugin.</p>
+</body></html>

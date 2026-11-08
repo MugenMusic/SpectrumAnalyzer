@@ -1,0 +1,69 @@
+<html><head><meta charset="utf-8"><title>Mugen Parallax Manual</title></head><body><style>
+body{font-family:Helvetica,Arial,sans-serif;font-size:11.5pt;line-height:1.45;color:#1b1f24;margin:0}
+h1{font-size:26pt;margin:0 0 4px}h2{font-size:15pt;border-bottom:2px solid #35e0c2;padding-bottom:3px;margin-top:26px}
+h3{font-size:12pt;margin:16px 0 4px}code{background:#eef1f4;padding:1px 4px;border-radius:3px}
+.sub{color:#5b6672;margin-bottom:18px}table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #cfd6dd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#eef1f4}
+.note{background:#f3fbf9;border-left:4px solid #35e0c2;padding:7px 10px;margin:10px 0}
+</style>
+<h1>Mugen Parallax</h1><div class="sub">Manual &middot; VST3 for Windows and macOS</div>
+
+<h2>1. What it is</h2>
+<p>Mugen Parallax shows you the sound: a <b>spectrum analyzer</b>, a <b>spectrogram</b>, a <b>scope</b>, a <b>goniometer</b> with a <b>correlation meter</b>, and a <b>loudness meter</b> (LUFS). You can turn each one on or off, so the window shows only what you need.</p>
+<div class="note">The plugin only <b>looks</b> at the audio. It does not change the sound, and it adds no latency.</div>
+
+<h2>2. Installing</h2>
+<h3>Windows</h3>
+<ol><li>Close your DAW.</li><li>Run <code>MugenParallax-...-Windows-Setup.exe</code> and follow the steps. If Windows shows <i>"Windows protected your PC"</i>, click <b>More info</b>, then <b>Run anyway</b>.</li><li>The plugin is installed in <code>C:\Program Files\Common Files\VST3</code>.</li><li>Open your DAW and rescan the plugins.</li></ol>
+<h3>macOS (Apple Silicon and Intel)</h3>
+<ol><li>Close your DAW.</li><li>Open the <code>.dmg</code> and double-click <code>MugenParallax-...-Mac.pkg</code>. If macOS refuses, right-click the file, choose <b>Open</b>, then <b>Open</b> again.</li><li>Follow the steps. Your Mac asks for your password.</li><li>The plugin is installed in <code>/Library/Audio/Plug-Ins/VST3</code>.</li><li>Open your DAW and rescan the plugins.</li></ol>
+<h3>Uninstalling</h3>
+<p>Windows: Settings &gt; Apps &gt; <i>Mugen Parallax (VST3)</i> &gt; Uninstall. macOS: delete <code>/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3</code>.</p>
+
+<h2>3. Adding it to your DAW</h2>
+<ul><li><b>Ableton Live (11 or newer):</b> Preferences &gt; Plug-ins &gt; turn on <i>Use VST3 System Folders</i>, then <i>Rescan</i>. Drag <i>Mugen Parallax</i> to the master track.</li>
+<li><b>Bitwig, Reaper, Cubase, Studio One:</b> rescan the plugins and add it as an effect.</li></ul>
+<p>It works on mono and stereo tracks. It also has an optional <b>sidechain input</b>, used by the scope (see below).</p>
+
+<h2>4. The window</h2>
+<p>The buttons at the top turn each section on or off: <b>Analyzer</b>, <b>Spectrogram</b>, <b>Scope</b>, <b>Phase</b> (goniometer and correlation meter), <b>Loudness</b>. <b>Freeze</b> stops the pictures so you can look closely. <b>Presets</b> loads ready-made looks and setups. Each section has its own gear button for its settings, and the <b>Settings</b> button opens the general look.</p>
+<p>When only one section is on, the window can be made much smaller. Drag the corner of the window.</p>
+
+<h2>5. The sections</h2>
+<h3>Spectrum Analyzer</h3>
+<p>The level of each frequency. Settings: source (Mid, Side, Both or Stereo), resolution (a more detailed picture shows the bass better but reacts slower), smoothing (Off by default), peak hold (Off, Fast, Medium, Slow, Hold forever), slope (tilts the curve to compare with commercial tracks), long-term average, a saved reference curve, fill, and colours.</p>
+<h3>Spectrogram</h3>
+<p>Frequencies over time, with colour showing the level. Choose the colour map, the zoom and the sharpness in its settings.</p>
+<h3>Scope</h3>
+<p>The real waveform. When the DAW is playing, the picture can be locked to the beat grid, so each kick is drawn in the same place. Use the bar under the scope:</p>
+<table><tr><th>Control</th><th>What it does</th></tr>
+<tr><td>L / R / M / L/R</td><td>Shows the left side, the right side, the mono sum, or both sides.</td></tr>
+<tr><td>&Delta;</td><td>Shows the difference between the input and the sidechain, when a sidechain is connected.</td></tr>
+<tr><td>Time window</td><td>How much time is shown (for example a number of beats).</td></tr>
+<tr><td>Gain</td><td>Makes the picture bigger or smaller. It never changes the sound.</td></tr>
+<tr><td>Offset</td><td>Moves the picture in time (milliseconds), to line up the kick and the bass. Double-click to go back to 0.</td></tr></table>
+<p><b>Kick in the sidechain.</b> Send the kick to the plugin's sidechain input in your DAW. The kick is drawn in the second colour, over the bass in the main colour. The scope settings also have <i>Save PNG</i>, which saves the picture as an image.</p>
+<p>The <b>Auto</b> button (scope settings) is experimental. It tries to measure the delay of the kick by itself; with breaks and kicks off the grid it can be wrong, so it is off by default. Use <b>Offset</b> instead.</p>
+<h3>Goniometer</h3>
+<p>The stereo picture. Views: Lissajous, Polar (half circle) and Polar level. Styles: Dots, Lines and Density. It also has persistence, gain (with Auto) and readouts for width and balance.</p>
+<h3>Correlation meter</h3>
+<p>+1 means both sides are the same (mono), 0 means they are unrelated, and values near -1 mean the sides cancel each other (a problem in mono). It also shows the correlation of the low, mid and high bands.</p>
+<h3>Loudness</h3>
+<p>Momentary, short-term and integrated loudness in LUFS, loudness range, true peak, and PLR. Choose a target (for example -14 LUFS for streaming); the meters change colour below, on and above the target. <i>Reset</i> starts the measurement again.</p>
+
+<h2>6. Looks</h2>
+<ul><li><b>Window theme</b> (Settings &gt; Look): Graphite, Pure black, Midnight blue, Dark purple, and four <b>Noir</b> themes (pure black with neon green, orange, purple or yellow edges).</li>
+<li><b>Colour schemes</b>: the Analyzer, Scope, Goniometer, Correlation meter and Loudness each have their own list (Classic, Neon, Sunset, Mono, Aurora, Ember, Ocean, Orchid, Toxic, Voltage), so each tool can have a different colour. The Analyzer also has a Custom colour.</li>
+<li><b>Settings file</b>: you can save your setup to a file and load it on another computer.</li></ul>
+
+<h2>7. Troubleshooting</h2>
+<table><tr><th>Problem</th><th>Solution</th></tr>
+<tr><td>The DAW does not show the plugin</td><td>Rescan the plugins. Check that the DAW uses the system VST3 folders (Ableton: Preferences &gt; Plug-ins). Restart the DAW.</td></tr>
+<tr><td>Mac says the plugin is "damaged" or blocked</td><td>Install with the <code>.pkg</code> (it fixes this). Or open Terminal and run: <code>xattr -cr "/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3"</code></td></tr>
+<tr><td>Mac does not open the .pkg</td><td>Right-click the .pkg &gt; Open &gt; Open. Or go to System Settings &gt; Privacy &amp; Security and click <i>Open Anyway</i>.</td></tr>
+<tr><td>Windows blocks the installer</td><td>Click <i>More info</i> and then <i>Run anyway</i>.</td></tr>
+<tr><td>The scope does not stay still</td><td>The beat lock needs the DAW to be playing and to send its tempo. Choose a trigger in the scope settings, or use a zero-crossing trigger.</td></tr>
+<tr><td>The picture is empty</td><td>Check that the track plays sound, and that Freeze is off.</td></tr></table>
+
+<h2>8. Support</h2>
+<p>Write to the address you received with your purchase. Please say your DAW, your operating system, and the version number shown in the corner of the plugin.</p>
+</body></html>

@@ -253,6 +253,7 @@ private:
 
     std::atomic<int64_t> absWrite { 0 };                    // samples written so far
     std::atomic<double> currentSampleRate { 44100.0 };
+    std::vector<float> cleanLeft, cleanRight;      // copies without NaN (see processBlock)
     std::atomic<bool> sidechainActive { false };
 
     mutable juce::SpinLock hostLock;

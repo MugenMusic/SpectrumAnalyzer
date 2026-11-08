@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+    <title>Mugen Parallax</title>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <readme file="readme.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_localSystem="true" enable_currentUserHome="false"/>
+    <choices-outline>
+        <line choice="default">
+            <line choice="com.mugen.parallax.vst3"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="com.mugen.parallax.vst3" visible="false">
+        <pkg-ref id="com.mugen.parallax.vst3"/>
+    </choice>
+    <pkg-ref id="com.mugen.parallax.vst3" version="@VERSION@" onConclusion="none">component.pkg</pkg-ref>
+</installer-gui-script>

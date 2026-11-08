@@ -1,0 +1,9 @@
+#!/bin/bash
+# Runs at the end of the installation: removes the "downloaded from the internet" mark,
+# so macOS does not say the plugin is damaged.
+PLUGIN="/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3"
+if [ -d "$PLUGIN" ]; then
+    /usr/bin/xattr -cr "$PLUGIN" 2>/dev/null
+    /usr/bin/codesign --force --deep -s - "$PLUGIN" 2>/dev/null
+fi
+exit 0

@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.22";
+    constexpr const char* pluginVersionText = "v0.9.23";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -172,10 +172,23 @@ namespace
         return l;
     }
 
-    const juce::Colour backgrounds[] = { juce::Colour (0xff101418),   // graphite
-                                         juce::Colour (0xff000000),   // black
-                                         juce::Colour (0xff0b1226),   // midnight blue
-                                         juce::Colour (0xff170f26) }; // dark purple
+    // look of the whole window: window colour, panel colour, edge colour of the cards and its strength
+    struct UiTheme { juce::uint32 window, card, edge, panel; float edgeAlpha; };
+
+    constexpr int numThemes = 8;
+    constexpr UiTheme uiThemes[numThemes] =
+    {
+        { 0xff101418, 0xff000000, 0xffffffff, 0xf01a2027, 0.10f },    // graphite
+        { 0xff000000, 0xff000000, 0xffffffff, 0xf01a2027, 0.10f },    // pure black
+        { 0xff0b1226, 0xff000000, 0xffffffff, 0xf01a2027, 0.10f },    // midnight blue
+        { 0xff170f26, 0xff000000, 0xffffffff, 0xf01a2027, 0.10f },    // dark purple
+        { 0xff000000, 0xff000000, 0xff39ff14, 0xf00a140a, 0.60f },    // noir green (neon edges)
+        { 0xff000000, 0xff000000, 0xffff6a00, 0xf0170d05, 0.60f },    // noir orange
+        { 0xff03000a, 0xff000000, 0xffbf00ff, 0xf0130620, 0.60f },    // noir purple
+        { 0xff000000, 0xff000000, 0xfff5ff1f, 0xf0141407, 0.55f }     // noir yellow
+    };
+
+    UiTheme currentTheme = uiThemes[1];     // set at the start of every paint of the editor
 
     const juce::Colour gonioBackground (0xff000000);
 
@@ -309,9 +322,16 @@ namespace
 
     void drawCard (juce::Graphics& g, juce::Rectangle<float> area, float radius = 10.0f)
     {
-        g.setColour (juce::Colours::black);                       // pure black, like the spectrogram
+        g.setColour (juce::Colour (currentTheme.card));            // pure black, like the spectrogram
         g.fillRoundedRectangle (area, radius);
-        g.setColour (juce::Colours::white.withAlpha (0.10f));
+
+        if (currentTheme.edgeAlpha > 0.3f)                          // neon themes: a soft glow around the edge
+        {
+            g.setColour (juce::Colour (currentTheme.edge).withAlpha (0.14f));
+            g.drawRoundedRectangle (area.expanded (1.5f), radius + 1.5f, 3.0f);
+        }
+
+        g.setColour (juce::Colour (currentTheme.edge).withAlpha (currentTheme.edgeAlpha));
         g.drawRoundedRectangle (area, radius, 1.0f);
     }
 }
@@ -490,7 +510,11 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     backgroundBox.addItem ("Pure black", 2);
     backgroundBox.addItem ("Midnight blue", 3);
     backgroundBox.addItem ("Dark purple", 4);
-    backgroundBox.setSelectedId (s.background.load() + 1, juce::dontSendNotification);
+    backgroundBox.addItem ("Noir green (neon)", 5);
+    backgroundBox.addItem ("Noir orange (neon)", 6);
+    backgroundBox.addItem ("Noir purple (neon)", 7);
+    backgroundBox.addItem ("Noir yellow (neon)", 8);
+    backgroundBox.setSelectedId (juce::jlimit (0, numThemes - 1, s.background.load()) + 1, juce::dontSendNotification);
     backgroundBox.onChange = [this] { audioProcessor.settings.background = backgroundBox.getSelectedId() - 1; };
     addChildComponent (backgroundBox);
 
@@ -999,7 +1023,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     loudnessPill.setTooltip ("Show or hide the loudness meters");
     freezePill.setTooltip ("Freezes the spectrogram, the analyzer and the scope so you can look closely");
     presetsButton.setTooltip ("Load a preset, or save your current settings as a preset");
-    settingsButton.setTooltip ("General look of the window: background and signature");
+    settingsButton.setTooltip ("General look of the window: theme and signature");
     gearAnalyzer.setTooltip ("Settings of the Spectrum Analyzer");
     gearSpectro.setTooltip ("Settings of the spectrogram");
     gearScope.setTooltip ("Settings of the scope");
@@ -1015,7 +1039,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
 
     colourMapBox.setTooltip ("Colors used by the spectrogram");
     swatchesCustom.setTooltip ("Pick the color of the Custom color map");
-    backgroundBox.setTooltip ("Color of the window behind the panels");
+    backgroundBox.setTooltip ("Look of the whole window: the colour behind the panels and the edges of the cards. The Noir themes are pure black with neon edges");
     thicknessSlider.setTooltip ("Thickness of the lines of the scope and the analyzer");
     thicknessSliderB.setTooltip ("Thickness of the lines of the scope and the analyzer");
     signatureStyleBox.setTooltip ("How the Made by Mugen signature looks");
@@ -1296,7 +1320,7 @@ void ParallaxEditor::syncControlsFromSettings()
 
     colourMapBox.setSelectedId (juce::jlimit (0, 9, s.colourMap.load()) + 1, quiet);
     swatchesCustom.setSelectedFromColour (juce::Colour (s.customColour.load()));
-    backgroundBox.setSelectedId (juce::jlimit (0, 3, s.background.load()) + 1, quiet);
+    backgroundBox.setSelectedId (juce::jlimit (0, numThemes - 1, s.background.load()) + 1, quiet);
     thicknessSlider.setValue ((double) s.lineThickness.load(), quiet);
     thicknessSliderB.setValue ((double) s.lineThickness.load(), quiet);
     signatureStyleBox.setSelectedId (juce::jlimit (0, 2, s.signatureStyle.load()) + 1, quiet);
@@ -1845,7 +1869,7 @@ void ParallaxEditor::resized()
     {
         auto col = inner;
 
-        label (col, 0, "Window background");
+        label (col, 0, "Window theme");
         backgroundBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
@@ -4387,7 +4411,7 @@ void ParallaxEditor::drawSpectrogram (juce::Graphics& g)
         g.fillRect (plot.withTop (plot.getBottom() - 18.0f));
     }
 
-    g.setColour (juce::Colours::white.withAlpha (0.14f));
+    g.setColour (juce::Colour (currentTheme.edge).withAlpha (juce::jmax (0.14f, currentTheme.edgeAlpha)));
     g.drawRoundedRectangle (plot, 8.0f, 1.0f);
 
     if (frozen)
@@ -4499,7 +4523,7 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
     g.setColour (juce::Colours::black);
     g.fillRoundedRectangle (area, 8.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.14f));
+    g.setColour (juce::Colour (currentTheme.edge).withAlpha (juce::jmax (0.14f, currentTheme.edgeAlpha)));
     g.drawRoundedRectangle (area, 8.0f, 1.0f);
 
     using Tint = std::array<juce::uint32, scopeTintCols>;
@@ -5496,7 +5520,7 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
         }
     }
 
-    g.setColour (juce::Colours::white.withAlpha (0.14f));
+    g.setColour (juce::Colour (currentTheme.edge).withAlpha (juce::jmax (0.14f, currentTheme.edgeAlpha)));
     g.drawRoundedRectangle (plot, 8.0f, 1.0f);
 
     // title
@@ -5956,7 +5980,8 @@ void ParallaxEditor::drawLoudness (juce::Graphics& g)
 void ParallaxEditor::paint (juce::Graphics& g)
 {
     const auto& s = audioProcessor.settings;
-    g.fillAll (backgrounds[juce::jlimit (0, 3, s.background.load())]);
+    currentTheme = uiThemes[juce::jlimit (0, numThemes - 1, s.background.load())];
+    g.fillAll (juce::Colour (currentTheme.window));
 
     const bool spectrogramOn = s.showSpectrogram.load();
     const bool scopeOn = s.showScope.load();
@@ -6068,9 +6093,9 @@ void ParallaxEditor::paint (juce::Graphics& g)
     // settings panel (background and texts; the controls are drawn on top)
     if (settingsButton.getToggleState())
     {
-        g.setColour (juce::Colour (0xf01a2027));
+        g.setColour (juce::Colour (currentTheme.panel));
         g.fillRoundedRectangle (panelBounds.toFloat(), 10.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.14f));
+        g.setColour (juce::Colour (currentTheme.edge).withAlpha (juce::jmax (0.14f, currentTheme.edgeAlpha)));
         g.drawRoundedRectangle (panelBounds.toFloat(), 10.0f, 1.0f);
 
         const int page = juce::jlimit (0, 6, panelPage);

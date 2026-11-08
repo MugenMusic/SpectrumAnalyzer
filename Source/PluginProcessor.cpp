@@ -19,9 +19,11 @@ ParallaxProcessor::ParallaxProcessor()
         s.store (0.0f);
 }
 
-void ParallaxProcessor::prepareToPlay (double sampleRate, int)
+void ParallaxProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    currentSampleRate = sampleRate;
+    currentSampleRate = sampleRate > 1000.0 ? sampleRate : 44100.0;
+    cleanLeft.assign ((size_t) juce::jmax (samplesPerBlock, 8192), 0.0f);
+    cleanRight.assign ((size_t) juce::jmax (samplesPerBlock, 8192), 0.0f);
     corrLL = corrRR = corrLR = 0.0;
     fastLL = fastRR = fastLR = 0.0;
     for (int c = 0; c < 2; ++c)
@@ -62,6 +64,27 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const float* left  = mainBuffer.getReadPointer (0);
     const float* right = numChannels > 1 ? mainBuffer.getReadPointer (1) : left;
 
+    // a few hosts and plugins send NaN or infinity now and then; one such sample would
+    // freeze every running average for good, so a clean copy is used for that block
+    {
+        bool bad = false;
+
+        for (int i = 0; i < numSamples && ! bad; ++i)
+            bad = ! std::isfinite (left[i]) || ! std::isfinite (right[i]);
+
+        if (bad && (size_t) numSamples <= cleanLeft.size())
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                cleanLeft[(size_t) i]  = std::isfinite (left[i])  ? left[i]  : 0.0f;
+                cleanRight[(size_t) i] = std::isfinite (right[i]) ? right[i] : 0.0f;
+            }
+
+            left = cleanLeft.data();
+            right = cleanRight.data();
+        }
+    }
+
     // sidechain input (for example the kick drum)
     const float* sideLeft = nullptr;
     const float* sideRight = nullptr;
@@ -94,9 +117,9 @@ void ParallaxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         HostInfo info;
         info.absStart = absStart;
 
-        if (auto* playHead = getPlayHead())
+        if (auto* host = getPlayHead())
         {
-            if (auto position = playHead->getPosition())
+            if (auto position = host->getPosition())
             {
                 if (auto ppq = position->getPpqPosition())
                 {

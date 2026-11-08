@@ -15,7 +15,7 @@ h3{font-size:12pt;margin:16px 0 4px}code{background:#eef1f4;padding:1px 4px;bord
 <h3>Windows</h3>
 <ol><li>Fecha a DAW.</li><li>Executa <code>MugenParallax-...-Windows-Setup.exe</code> e segue os passos. Se o Windows mostrar <i>"O Windows protegeu o computador"</i>, clica em <b>Mais informa&ccedil;&otilde;es</b> e depois em <b>Executar mesmo assim</b>.</li><li>O plugin fica em <code>C:\Program Files\Common Files\VST3</code>.</li><li>Abre a DAW e reanalisa (rescan) os plugins.</li></ol>
 <h3>macOS (Apple Silicon e Intel)</h3>
-<ol><li>Fecha a DAW.</li><li>Abre o <code>.dmg</code> e faz duplo clique em <code>MugenParallax-...-Mac.pkg</code>. Se o macOS recusar, clica com o bot&atilde;o direito no ficheiro, escolhe <b>Abrir</b> e depois <b>Abrir</b> outra vez.</li><li>Segue os passos. O Mac pede a tua palavra-passe.</li><li>O plugin fica em <code>/Library/Audio/Plug-Ins/VST3</code>.</li><li>Abre a DAW e reanalisa os plugins.</li></ol>
+<ol><li>Fecha a DAW.</li><li>Abre o <code>.dmg</code> e faz duplo clique em <code>MugenParallax-...-Mac.pkg</code>. O macOS vai provavelmente dizer <i>"N&atilde;o aberto"</i>. Isto &eacute; esperado, porque o instalador n&atilde;o est&aacute; assinado pela Apple. Clica em <b>Done</b>, abre <b>Defini&ccedil;&otilde;es do Sistema &gt; Privacidade e Seguran&ccedil;a</b>, desce at&eacute; <b>Seguran&ccedil;a</b>, clica em <b>Abrir mesmo assim</b>, escreve a palavra-passe e clica em <b>Abrir</b>.</li><li>Segue os passos. O Mac pede a tua palavra-passe.</li><li>O plugin fica em <code>/Library/Audio/Plug-Ins/VST3</code>.</li><li>Abre a DAW e reanalisa os plugins.</li></ol>
 <h3>Desinstalar</h3>
 <p>Windows: Defini&ccedil;&otilde;es &gt; Aplica&ccedil;&otilde;es &gt; <i>Mugen Parallax (VST3)</i> &gt; Desinstalar. macOS: apaga <code>/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3</code>.</p>
 
@@ -59,7 +59,7 @@ h3{font-size:12pt;margin:16px 0 4px}code{background:#eef1f4;padding:1px 4px;bord
 <table><tr><th>Problema</th><th>Solu&ccedil;&atilde;o</th></tr>
 <tr><td>A DAW n&atilde;o mostra o plugin</td><td>Reanalisa os plugins. V&ecirc; se a DAW usa as pastas VST3 do sistema (Ableton: Preferences &gt; Plug-ins). Reinicia a DAW.</td></tr>
 <tr><td>O Mac diz que o plugin est&aacute; "danificado" ou bloqueado</td><td>Instala com o <code>.pkg</code> (resolve isto). Ou abre o Terminal e corre: <code>xattr -cr "/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3"</code></td></tr>
-<tr><td>O Mac n&atilde;o abre o .pkg</td><td>Bot&atilde;o direito no .pkg &gt; Abrir &gt; Abrir. Ou vai a Defini&ccedil;&otilde;es do Sistema &gt; Privacidade e Seguran&ccedil;a e clica em <i>Abrir mesmo assim</i>.</td></tr>
+<tr><td>O Mac n&atilde;o abre o .pkg</td><td>Clica em Done e vai a Defini&ccedil;&otilde;es do Sistema &gt; Privacidade e Seguran&ccedil;a, desce at&eacute; Seguran&ccedil;a e clica em <i>Abrir mesmo assim</i>. (Bot&atilde;o direito &gt; Abrir j&aacute; n&atilde;o funciona nas vers&otilde;es recentes do macOS.)</td></tr>
 <tr><td>O Windows bloqueia o instalador</td><td>Clica em <i>Mais informa&ccedil;&otilde;es</i> e depois em <i>Executar mesmo assim</i>.</td></tr>
 <tr><td>O scope n&atilde;o fica parado</td><td>A liga&ccedil;&atilde;o ao ritmo precisa da DAW a tocar e a enviar o tempo. Escolhe um trigger nas defini&ccedil;&otilde;es do scope, ou usa o trigger de zero-crossing.</td></tr>
 <tr><td>A imagem est&aacute; vazia</td><td>V&ecirc; se a pista tem som e se o Freeze est&aacute; desligado.</td></tr></table>

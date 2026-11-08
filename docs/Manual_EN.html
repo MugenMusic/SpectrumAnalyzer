@@ -15,7 +15,7 @@ h3{font-size:12pt;margin:16px 0 4px}code{background:#eef1f4;padding:1px 4px;bord
 <h3>Windows</h3>
 <ol><li>Close your DAW.</li><li>Run <code>MugenParallax-...-Windows-Setup.exe</code> and follow the steps. If Windows shows <i>"Windows protected your PC"</i>, click <b>More info</b>, then <b>Run anyway</b>.</li><li>The plugin is installed in <code>C:\Program Files\Common Files\VST3</code>.</li><li>Open your DAW and rescan the plugins.</li></ol>
 <h3>macOS (Apple Silicon and Intel)</h3>
-<ol><li>Close your DAW.</li><li>Open the <code>.dmg</code> and double-click <code>MugenParallax-...-Mac.pkg</code>. If macOS refuses, right-click the file, choose <b>Open</b>, then <b>Open</b> again.</li><li>Follow the steps. Your Mac asks for your password.</li><li>The plugin is installed in <code>/Library/Audio/Plug-Ins/VST3</code>.</li><li>Open your DAW and rescan the plugins.</li></ol>
+<ol><li>Close your DAW.</li><li>Open the <code>.dmg</code> and double-click <code>MugenParallax-...-Mac.pkg</code>. macOS will probably say <i>"Not Opened"</i>. This is expected, because the installer is not signed by Apple. Click <b>Done</b>, open <b>System Settings &gt; Privacy &amp; Security</b>, scroll to <b>Security</b>, click <b>Open Anyway</b>, type your password, and click <b>Open</b>.</li><li>Follow the steps. Your Mac asks for your password.</li><li>The plugin is installed in <code>/Library/Audio/Plug-Ins/VST3</code>.</li><li>Open your DAW and rescan the plugins.</li></ol>
 <h3>Uninstalling</h3>
 <p>Windows: Settings &gt; Apps &gt; <i>Mugen Parallax (VST3)</i> &gt; Uninstall. macOS: delete <code>/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3</code>.</p>
 
@@ -59,7 +59,7 @@ h3{font-size:12pt;margin:16px 0 4px}code{background:#eef1f4;padding:1px 4px;bord
 <table><tr><th>Problem</th><th>Solution</th></tr>
 <tr><td>The DAW does not show the plugin</td><td>Rescan the plugins. Check that the DAW uses the system VST3 folders (Ableton: Preferences &gt; Plug-ins). Restart the DAW.</td></tr>
 <tr><td>Mac says the plugin is "damaged" or blocked</td><td>Install with the <code>.pkg</code> (it fixes this). Or open Terminal and run: <code>xattr -cr "/Library/Audio/Plug-Ins/VST3/Mugen Parallax.vst3"</code></td></tr>
-<tr><td>Mac does not open the .pkg</td><td>Right-click the .pkg &gt; Open &gt; Open. Or go to System Settings &gt; Privacy &amp; Security and click <i>Open Anyway</i>.</td></tr>
+<tr><td>Mac does not open the .pkg</td><td>Click Done, then go to System Settings &gt; Privacy &amp; Security, scroll to Security and click <i>Open Anyway</i>. (Right-click &gt; Open no longer works on recent macOS.)</td></tr>
 <tr><td>Windows blocks the installer</td><td>Click <i>More info</i> and then <i>Run anyway</i>.</td></tr>
 <tr><td>The scope does not stay still</td><td>The beat lock needs the DAW to be playing and to send its tempo. Choose a trigger in the scope settings, or use a zero-crossing trigger.</td></tr>
 <tr><td>The picture is empty</td><td>Check that the track plays sound, and that Freeze is off.</td></tr></table>

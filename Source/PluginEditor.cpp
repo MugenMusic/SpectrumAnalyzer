@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.19";
+    constexpr const char* pluginVersionText = "v0.9.20";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -650,6 +650,9 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
         audioProcessor.settings.scopeAutoAlign = autoAlignButton.getToggleState() ? 1 : 0;
         autoOffsetValid = false;
         autoOffsetMs = 0.0f;
+        autoBeatShift = 0.0;
+        autoPending = false;
+        autoPlayingPrev = false;        // looks for the kick again as soon as it plays
     };
     addChildComponent (autoAlignButton);
 
@@ -2573,28 +2576,116 @@ void ParallaxEditor::addSpectrogramColumn()
 // (1/4, 1/8 ...) and the DAW playing, the window is placed on the exact beat grid: the sample that
 // plays on the beat is drawn exactly on the beat line. Otherwise the window is aligned on a rising
 // zero crossing so it stays still. An optional low-pass filter is applied without any delay.
-// Auto-align: looks at the last beats, finds where the kick (or the first strong attack) really starts around every beat line
-// and takes the typical delay. The picture is then moved by that amount, so the kick starts exactly on the beat whatever the
-// latency of the host and the plugins before this one. Nothing is changed when there is no clear kick on the beats.
-void ParallaxEditor::estimateKickDelay (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive)
+// ---- Auto-align ---------------------------------------------------------------------------------
+// Goal: the kick (and the bass) starts exactly at the left edge of the picture, on the first beat.
+// 1) When the DAW starts playing, the first kick that arrives is found and the picture is moved so that kick is the start
+//    (any amount: a fraction of a beat for latency, or whole beats when the sound starts later than the grid).
+// 2) While it plays, the delay of the kick against every beat line is measured (up to half a beat) and followed, so the
+//    start stays on the kick when plugins with latency are added.
+
+// the sidechain (the kick alone) if it carries signal, otherwise the mono sum
+int ParallaxEditor::autoSourceRing (int64_t nowAbs, double fs, bool sideActive) const
 {
-    auto& proc = audioProcessor;
-    auto ms = [&] (double v) { return (int64_t) std::llround (v * 0.001 * fs); };
-
-    // the sidechain (the kick alone) if it carries signal, otherwise the mono sum
-    int ring = 0;
-
     if (sideActive)
     {
         float peak = 0.0f;
-        for (int64_t i = 0; i < ms (500.0); i += 16)
-            peak = std::max (peak, std::abs (proc.readScopeSample (1, nowAbs - 1 - i)));
+        const int64_t span = (int64_t) std::llround (0.5 * fs);
+
+        for (int64_t i = 0; i < span; i += 16)
+            peak = std::max (peak, std::abs (audioProcessor.readScopeSample (1, nowAbs - 1 - i)));
 
         if (peak > 0.003f)
-            ring = 1;
+            return 1;
     }
 
-    constexpr double preMs = 40.0, postMs = 160.0, tailMs = 250.0, settleMs = 20.0;
+    return 0;
+}
+
+// First strong attack since the DAW started: sets the whole-beat shift and the fraction of a beat
+bool ParallaxEditor::findFirstKick (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive,
+                                    double quarters, double bpm)
+{
+    auto ms = [&] (double v) { return (int64_t) std::llround (v * 0.001 * fs); };
+
+    const int64_t settle = ms (20.0);
+    const int64_t from = autoScanStart - settle;
+    const int64_t total = nowAbs - from;
+
+    if (total > ms (14000.0) || nowAbs > autoDeadline)
+    {
+        autoPending = false;                                   // nothing clear came: leave the picture as it is
+        return false;
+    }
+
+    if (from < 0 || total < ms (150.0))
+        return false;
+
+    const int ring = autoSourceRing (nowAbs, fs, sideActive);
+    const float coefficient = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 300.0f / (float) fs);
+
+    std::vector<float> envelope ((size_t) total);
+    float e = 0.0f, loudest = 0.0f;
+
+    for (int64_t i = 0; i < total; ++i)
+    {
+        e += coefficient * (std::abs (audioProcessor.readScopeSample (ring, from + i)) - e);
+        envelope[(size_t) i] = e;
+
+        if (i >= settle)
+            loudest = std::max (loudest, e);
+    }
+
+    if (loudest < 0.02f)
+        return false;                                          // still silent: wait
+
+    int64_t crossing = -1;
+    for (int64_t i = settle; i < total; ++i)
+    {
+        if (envelope[(size_t) i] >= 0.3f * loudest)
+        {
+            crossing = i;
+            break;
+        }
+    }
+
+    if (crossing < 0 || total - crossing < ms (120.0))
+        return false;                                          // wait until the attack is over, so the level is the real one
+
+    // the attack starts where the envelope was still below 10% of this level
+    const float level = envelope[(size_t) crossing];
+    int64_t onset = crossing;
+    while (onset > settle && envelope[(size_t) (onset - 1)] > 0.1f * level)
+        --onset;
+
+    const int64_t onsetAbs = from + onset;
+    const double onsetPpq = nowPpq - (double) (nowAbs - onsetAbs) / samplesPerQuarter;
+
+    const double window = std::max (1.0, quarters);
+    double phase = std::fmod (onsetPpq, window);               // beats from the start of the grid window to the kick
+    if (phase < 0.0)
+        phase += window;
+
+    double beats = std::round (phase);
+    const double fraction = phase - beats;                      // -0.5 ... 0.5 beat: latency
+
+    if (beats > window * 0.5)
+        beats -= window;
+
+    autoBeatShift = -beats;
+    autoOffsetMs = (float) (-fraction * 60000.0 / bpm);
+    autoOffsetValid = true;
+    autoPending = false;
+    return true;
+}
+
+// Delay of the kick against the beat lines (searching half a beat each way), typical value of the last beats
+void ParallaxEditor::estimateKickDelay (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive, double bpm)
+{
+    auto ms = [&] (double v) { return (int64_t) std::llround (v * 0.001 * fs); };
+
+    const int ring = autoSourceRing (nowAbs, fs, sideActive);
+    const double halfBeatMs = juce::jmin (300.0, 0.5 * 60000.0 / bpm);
+    const double settleMs = 20.0;
     const float coefficient = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 300.0f / (float) fs);
     const int64_t settle = ms (settleMs), win = juce::jmax<int64_t> (2, ms (5.0));
 
@@ -2605,28 +2696,28 @@ void ParallaxEditor::estimateKickDelay (int64_t nowAbs, double nowPpq, double sa
     for (int j = 1; j <= 12; ++j)
     {
         const int64_t boundary = nowAbs - (int64_t) std::llround ((nowPpq - (lastBoundary - (double) j)) * samplesPerQuarter);
+        const int64_t start = boundary - ms (halfBeatMs) - settle;
 
-        if (boundary - ms (preMs + settleMs) - 1 < 0 || nowAbs - boundary < ms (tailMs + 10.0))
+        if (start < 0 || nowAbs - boundary < ms (halfBeatMs + 60.0))
             continue;
 
-        const int64_t start = boundary - ms (preMs) - settle;
-        const int n = (int) (ms (tailMs) + ms (preMs) + settle);
+        const int n = (int) (ms (2.0 * halfBeatMs) + ms (60.0) + settle);
         envelope.assign ((size_t) n, 0.0f);
 
         float e = 0.0f, loudest = 0.0f;
         for (int i = 0; i < n; ++i)
         {
-            e += coefficient * (std::abs (proc.readScopeSample (ring, start + i)) - e);
+            e += coefficient * (std::abs (audioProcessor.readScopeSample (ring, start + i)) - e);
             envelope[(size_t) i] = e;
 
             if (i >= settle)
                 loudest = std::max (loudest, e);
         }
 
-        if (loudest < 0.01f)                                  // too quiet (-40 dB): nothing to measure
+        if (loudest < 0.01f)
             continue;
 
-        const int lastIndex = juce::jmin ((int) (n - 1), (int) (settle + ms (preMs + postMs)));
+        const int lastIndex = (int) (settle + ms (2.0 * halfBeatMs));
         float bestRise = 0.0f;
         int bestIndex = -1;
 
@@ -2641,7 +2732,7 @@ void ParallaxEditor::estimateKickDelay (int64_t nowAbs, double nowPpq, double sa
             }
         }
 
-        if (bestIndex < 0 || bestRise < 0.25f * loudest)      // no clear attack near this beat
+        if (bestIndex < 0 || bestRise < 0.25f * loudest)
             continue;
 
         const float threshold = envelope[(size_t) (bestIndex - win)] + 0.1f * bestRise;
@@ -2654,7 +2745,7 @@ void ParallaxEditor::estimateKickDelay (int64_t nowAbs, double nowPpq, double sa
     }
 
     if (delays.size() < 4)
-        return;                                               // not sure: keep what we had
+        return;
 
     std::sort (delays.begin(), delays.end());
     const double median = delays[delays.size() / 2];
@@ -2664,7 +2755,7 @@ void ParallaxEditor::estimateKickDelay (int64_t nowAbs, double nowPpq, double sa
         deviations.push_back (std::abs (d - median));
     std::sort (deviations.begin(), deviations.end());
 
-    if (deviations[deviations.size() / 2] > 4.0)              // the beats disagree: do not trust it
+    if (deviations[deviations.size() / 2] > 6.0)               // the beats disagree: do not trust it
         return;
 
     const float target = (float) -median;
@@ -2728,7 +2819,7 @@ void ParallaxEditor::updateScope()
     if (frozen)
     {
         const std::array<double, 10> signature = { (double) settings.scopeTime.load(), (double) settings.scopeFilter.load(),
-                                                   (double) settings.scopeTrigger.load(), (double) settings.scopeOffsetMs.load() + (double) autoOffsetMs * 1000.0,
+                                                   (double) settings.scopeTrigger.load(), (double) settings.scopeOffsetMs.load() + (double) autoOffsetMs * 1000.0 + autoBeatShift * 1.0e6,
                                                    (double) settings.scopeChannel.load(), (double) scopeZoom, (double) scopeViewStart,
                                                    proc.isSidechainActive() ? 1.0 : 0.0, (double) settings.scopeDelta.load(),
                                                    (double) settings.scopeToneHz.load() * 4.0 + (double) settings.scopeToneCycles.load() };
@@ -2784,20 +2875,55 @@ void ParallaxEditor::updateScope()
     int64_t startAbs = nowAbs - windowSamples;      // absolute index of the first sample of the window
     int64_t filledRaw = windowSamples;              // how much of the window is already drawn with fresh data
 
+    // auto-align: follow the transport. A start, a jump or a loop means the first kick has to be found again
+    const bool autoOn = settings.scopeAutoAlign.load() != 0;
+
+    if (autoOn && ! snapValid)
+    {
+        const bool playingNow = host.valid && host.playing && host.bpm > 1.0;
+
+        if (playingNow)
+        {
+            const double ppqNow = host.ppqStart + (double) (nowAbs - host.absStart) / samplesPerQuarter;
+            const double expected = autoLastPpq + (double) (nowAbs - autoLastAbs) / samplesPerQuarter;
+
+            if (! autoPlayingPrev || std::abs (ppqNow - expected) > 0.25)
+            {
+                autoPending = true;
+                autoScanStart = nowAbs - (int64_t) std::llround (0.15 * fs);
+                autoDeadline = nowAbs + (int64_t) std::llround (12.0 * fs);
+            }
+
+            autoPlayingPrev = true;
+            autoLastPpq = ppqNow;
+            autoLastAbs = nowAbs;
+
+            if (autoPending)
+            {
+                if ((++autoCounter % 3) == 0)
+                    findFirstKick (nowAbs, ppqNow, samplesPerQuarter, fs, sideActive, quarters > 0.0 ? quarters : 4.0, bpm);
+            }
+            else if ((++autoCounter % 12) == 0)
+            {
+                estimateKickDelay (nowAbs, ppqNow, samplesPerQuarter, fs, sideActive, bpm);
+            }
+        }
+        else
+        {
+            autoPlayingPrev = false;
+        }
+    }
+
     if (beatSynced)
     {
         // exact position of "now" on the beat grid, then the start of the current window on that grid
         const double nowPpq = host.ppqStart + (double) (nowAbs - host.absStart) / samplesPerQuarter;
         // offset: moves the picture in time (positive = to the right). The window that is current is the one
         // whose shifted start has already been reached.
-        // the auto-align measures how late (or early) the kick really starts and moves the picture to match
-        const bool autoOn = settings.scopeAutoAlign.load() != 0;
-
-        if (autoOn && ! snapValid && (++autoCounter % 6) == 0)
-            estimateKickDelay (nowAbs, nowPpq, samplesPerQuarter, fs, sideActive);
-
+        // the auto-align moves the picture so the kick starts at the left edge (see findFirstKick)
         const double totalOffsetMs = (double) settings.scopeOffsetMs.load() + ((autoOn && autoOffsetValid) ? (double) autoOffsetMs : 0.0);
-        const int64_t offsetSamples = (int64_t) std::llround (totalOffsetMs * 0.001 * fs);
+        const double beatShiftSamples = (autoOn && autoOffsetValid) ? autoBeatShift * samplesPerQuarter : 0.0;
+        const int64_t offsetSamples = (int64_t) std::llround (totalOffsetMs * 0.001 * fs + beatShiftSamples);
         const double startPpq = std::floor ((nowPpq + (double) offsetSamples / samplesPerQuarter) / quarters) * quarters;
 
         const int64_t gridStartAbs = nowAbs - (int64_t) std::llround ((nowPpq - startPpq) * samplesPerQuarter);
@@ -4348,8 +4474,14 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
     if (scopeDeltaShown)
         title += "   DELTA: input - sidechain";
 
-    if (scopeSynced && s.scopeAutoAlign.load() != 0 && autoOffsetValid)
-        title += "   auto-align " + juce::String (autoOffsetMs >= 0.0f ? "+" : "") + juce::String (autoOffsetMs, 1) + " ms";
+    if (scopeSynced && s.scopeAutoAlign.load() != 0)
+    {
+        if (autoPending)
+            title += "   auto-align: waiting for the first kick...";
+        else if (autoOffsetValid)
+            title += "   auto-align " + juce::String (autoOffsetMs >= 0.0f ? "+" : "") + juce::String (autoOffsetMs, 1) + " ms"
+                     + (std::abs (autoBeatShift) > 0.01 ? "  " + juce::String (autoBeatShift > 0.0 ? "+" : "") + juce::String (autoBeatShift, 0) + " beat" + (std::abs (autoBeatShift) > 1.5 ? "s" : "") : juce::String());
+    }
 
     if (scopeZoomShown > 1.01f)
         title += "   ZOOM x" + juce::String (scopeZoomShown, scopeZoomShown < 10.0f ? 1 : 0) + "  (double-click: back)";

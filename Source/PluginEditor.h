@@ -406,10 +406,18 @@ private:
     void importSettings();
 
     bool offsetLocked = false;
-    float autoOffsetMs = 0.0f;               // measured: moves the picture so the kick starts on the beat
+    float autoOffsetMs = 0.0f;               // measured: fraction of a beat the kick is late (negative = the picture moves left)
+    double autoBeatShift = 0.0;              // whole beats: the first kick after play becomes the start of the picture
     bool autoOffsetValid = false;
+    bool autoPending = false;                // waiting for the first kick after play
+    bool autoPlayingPrev = false;
+    double autoLastPpq = 0.0;
+    int64_t autoLastAbs = 0;
+    int64_t autoScanStart = 0, autoDeadline = 0;
     int autoCounter = 0;
-    void estimateKickDelay (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive);
+    int autoSourceRing (int64_t nowAbs, double fs, bool sideActive) const;
+    bool findFirstKick (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive, double quarters, double bpm);
+    void estimateKickDelay (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive, double bpm);
     juce::uint32 lastOffsetChange = 0;
     void applyOffsetLock();
     bool scopeLimited = false;

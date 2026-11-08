@@ -316,6 +316,17 @@ private:
     std::array<float, maxFftSize> bufL {};
     std::array<float, maxFftSize> bufR {};
     std::array<float, maxFftSize> bufMix {};
+
+    // analyzer engine: its own FFT (zero padded x2, Hann), power averaged over time, calibrated so a full-scale sine reads 0 dB
+    static constexpr int anaPad = 2;
+    int anaN = 0;
+    double anaFs = 0.0;
+    std::unique_ptr<juce::dsp::FFT> anaFft;
+    std::vector<float> anaWindowTable, anaFftData, anaPowerNow, anaPowerTmp, anaAlpha, anaDbBins;
+    std::vector<float> anaPowerAvg[2];
+    bool anaPrimed[2] = { false, false };
+    void rebuildAnalyzerEngine (int n, double sampleRate);
+    void analyzerPower (const float* samples, std::vector<float>& out);
     Spectrum levels {};                                  // dB per FFT bin, latest analysis
 
     // spectrogram: a picture used as a circular buffer of columns, plus the dB value of every pixel
@@ -407,7 +418,7 @@ private:
     std::array<double, anaPoints> anaAvgPower {};         // long-term average (power, one value per point)
     std::array<float, anaPoints> anaAvgDb {};
     double anaAvgCount = 0.0;
-    int anaAvgModeShown = -1, anaSlopeShown = -1, anaSourceShown = -1;
+    int anaAvgModeShown = -1, anaSlopeShown = -1, anaSourceShown = -1, anaResolutionShown = -1;
     std::array<float, anaPoints> anaSideDb {};            // second curve when mid and side are shown together
     juce::String anaReadout1, anaReadout2;
     float anaLastX = -1.0f;
@@ -467,7 +478,7 @@ private:
     juce::TextButton loudGraphButton { "Graph" };
     int panelPage = 0;
 
-    juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox, anaSourceBox;
+    juce::ComboBox spectroZoomBox, scopeTriggerBox, anaSlopeBox, anaAverageBox, anaSourceBox, anaResolutionBox;
     juce::ComboBox colourMapBox, backgroundBox, signatureStyleBox, signatureColourBox,
                    floorBox, sharpnessBox, boostBox, fftBox, speedBox, rangeBox, tiltBox,
                    scopeTimeBox, scopeFilterBox, scopeClipBox, scopeChannelBox, scopeColourModeBox,

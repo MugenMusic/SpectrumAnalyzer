@@ -185,7 +185,7 @@ public:
         std::atomic<int>      tilt            { 1 };            // 0 = flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct
 
         // spectrum analyzer (curve)
-        std::atomic<int>      anaSmoothing    { 2 };            // 0 = off, 1 = 1/6 octave, 2 = 1/3 octave, 3 = 1 octave
+        std::atomic<int>      anaSmoothing    { 1 };            // 0 = off, 1 = 1/12 octave, 2 = 1/6 octave, 3 = 1/3 octave
         std::atomic<int>      anaPeak         { 1 };            // 0 = off, 1 = hold and fall, 2 = hold for ever (double-click resets)
         std::atomic<int>      anaFill         { 1 };            // 0 = line only, 1 = filled under the curve
         std::atomic<uint32_t> anaColour       { 0xff35e0c2 };
@@ -193,7 +193,8 @@ public:
         // loudness meters
         std::atomic<int>      loudTarget      { 3 };            // 0 off, 1 -23, 2 -16, 3 -14, 4 -11, 5 -9 LUFS
         std::atomic<int>      loudRange       { 0 };            // 0 = -60...0, 1 = -45...-5, 2 = -36...-6
-        std::atomic<int>      anaSource       { 0 };            // analyzer: 0 mid (L+R), 1 side (L-R), 2 both
+        std::atomic<int>      anaResolution   { 1 };            // analyzer FFT: 0 = 4096, 1 = 8192, 2 = 16384 samples
+        std::atomic<int>      anaSource       { 3 };            // analyzer: 0 mid (L+R), 1 side (L-R), 2 both, 3 stereo (L and R)
         std::atomic<int>      anaSlope        { 0 };            // analyzer slope: 0 flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct, 3 = 6 dB/oct
         std::atomic<int>      anaAverage      { 0 };            // analyzer long-term average: 0 off, 1 whole song, 2 last 30 s
         std::atomic<int>      editorWidth     { 0 };            // size of the window (0 = not saved yet)

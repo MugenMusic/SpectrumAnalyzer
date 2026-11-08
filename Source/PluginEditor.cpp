@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.17";
+    constexpr const char* pluginVersionText = "v0.9.18";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -120,7 +120,8 @@ namespace
     constexpr float phaseColumnWidth = 270.0f;
     constexpr float loudnessColumnWidth = 250.0f;
 
-    constexpr float anaSmoothOct[]       = { 0.0f, 1.0f / 6.0f, 1.0f / 3.0f, 1.0f };       // analyzer smoothing (octaves)
+    constexpr float anaSmoothOct[]       = { 0.0f, 1.0f / 12.0f, 1.0f / 6.0f, 1.0f / 3.0f };   // analyzer smoothing (octaves)
+    constexpr int   anaResolutionSize[]  = { 4096, 8192, 16384 };                              // analyzer FFT sizes
     constexpr float loudTargets[]        = { 0.0f, -23.0f, -16.0f, -14.0f, -11.0f, -9.0f };  // index 0 = off
     constexpr float loudRangeBottom[]    = { -60.0f, -45.0f, -36.0f };
     constexpr float loudRangeTop[]       = { 0.0f, -5.0f, -6.0f };
@@ -812,10 +813,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addChildComponent (swatchesCorrPos);
 
     // ---- Analyzer page
-    anaSmoothBox.addItem ("Off", 1);
-    anaSmoothBox.addItem ("1/6 octave", 2);
-    anaSmoothBox.addItem ("1/3 octave", 3);
-    anaSmoothBox.addItem ("1 octave", 4);
+    anaSmoothBox.addItem ("Off (exact levels)", 1);
+    anaSmoothBox.addItem ("1/12 octave", 2);
+    anaSmoothBox.addItem ("1/6 octave", 3);
+    anaSmoothBox.addItem ("1/3 octave", 4);
     anaSmoothBox.setSelectedId (juce::jlimit (0, 3, s.anaSmoothing.load()) + 1, juce::dontSendNotification);
     anaSmoothBox.onChange = [this] { audioProcessor.settings.anaSmoothing = anaSmoothBox.getSelectedId() - 1; };
     addChildComponent (anaSmoothBox);
@@ -836,9 +837,17 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     anaSourceBox.addItem ("Mid  (L+R, what is in the centre)", 1);
     anaSourceBox.addItem ("Side  (L-R, what makes it wide)", 2);
     anaSourceBox.addItem ("Mid and Side together", 3);
-    anaSourceBox.setSelectedId (juce::jlimit (0, 2, s.anaSource.load()) + 1, juce::dontSendNotification);
+    anaSourceBox.addItem ("Stereo  (left and right, true level)", 4);
+    anaSourceBox.setSelectedId (juce::jlimit (0, 3, s.anaSource.load()) + 1, juce::dontSendNotification);
     anaSourceBox.onChange = [this] { audioProcessor.settings.anaSource = anaSourceBox.getSelectedId() - 1; };
     addChildComponent (anaSourceBox);
+
+    anaResolutionBox.addItem ("Fast (4096)", 1);
+    anaResolutionBox.addItem ("Balanced (8192)", 2);
+    anaResolutionBox.addItem ("Detailed (16384)", 3);
+    anaResolutionBox.setSelectedId (juce::jlimit (0, 2, s.anaResolution.load()) + 1, juce::dontSendNotification);
+    anaResolutionBox.onChange = [this] { audioProcessor.settings.anaResolution = anaResolutionBox.getSelectedId() - 1; };
+    addChildComponent (anaResolutionBox);
 
     anaSlopeBox.addItem ("Flat (0 dB/oct)", 1);
     anaSlopeBox.addItem ("3 dB/oct (pink-like)", 2);
@@ -1113,6 +1122,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     anaPeakBox.setTooltip ("A line that remembers the highest level of each frequency");
     anaFillBox.setTooltip ("Fill the area under the curve, or draw only the line");
     swatchesAna.setTooltip ("Color of the analyzer curve");
+    anaResolutionBox.setTooltip ("Detail of the analysis. Detailed shows the bass more exactly but reacts slower; Fast reacts quicker");
     anaSlopeBox.setTooltip ("Tilts the curve (dB per octave, pivot at 1 kHz) to compare with commercial tracks");
     anaAverageBox.setTooltip ("Draws the average of the whole song, to see the tonal balance");
     anaAvgResetButton.setTooltip ("Starts the long-term average again");
@@ -1288,9 +1298,10 @@ void ParallaxEditor::syncControlsFromSettings()
     swatchesCorrPos.setSelectedFromColour (juce::Colour (s.corrColourPos.load()));
 
     anaSmoothBox.setSelectedId (juce::jlimit (0, 3, s.anaSmoothing.load()) + 1, quiet);
+    anaResolutionBox.setSelectedId (juce::jlimit (0, 2, s.anaResolution.load()) + 1, quiet);
     anaPeakBox.setSelectedId (juce::jlimit (0, 2, s.anaPeak.load()) + 1, quiet);
     anaFillBox.setSelectedId (s.anaFill.load() != 0 ? 1 : 2, quiet);
-    anaSourceBox.setSelectedId (juce::jlimit (0, 2, s.anaSource.load()) + 1, quiet);
+    anaSourceBox.setSelectedId (juce::jlimit (0, 3, s.anaSource.load()) + 1, quiet);
     anaSlopeBox.setSelectedId (juce::jlimit (0, 3, s.anaSlope.load()) + 1, quiet);
     anaAverageBox.setSelectedId (juce::jlimit (0, 2, s.anaAverage.load()) + 1, quiet);
     swatchesAna.setSelectedFromColour (juce::Colour (s.anaColour.load()));
@@ -1330,7 +1341,7 @@ namespace
                           { "signatureColourMode", "1" }, { "anaScheme", "3" }, { "scopeScheme", "3" }, { "gonioScheme", "3" } } },
         { "Mastering", { { "fftSizeIndex", "2" }, { "anaSmoothing", "2" }, { "range", "1" }, { "speed", "0" },
                          { "loudTarget", "3" }, { "loudRange", "1" } } },
-        { "Kick and Bass", { { "fftSizeIndex", "3" }, { "anaSmoothing", "1" }, { "spectroZoom", "1" }, { "scopeTime", "8" }, { "speed", "1" } } }
+        { "Kick and Bass", { { "fftSizeIndex", "3" }, { "anaSmoothing", "1" }, { "anaResolution", "2" }, { "spectroZoom", "1" }, { "scopeTime", "8" }, { "speed", "1" } } }
     };
 }
 
@@ -1488,7 +1499,7 @@ void ParallaxEditor::updatePanelVisibility()
 
     show ({ &corrSpeedBox, &corrSchemeBox }, open && panelPage == 6);
 
-    show ({ &anaSmoothBox, &anaPeakBox, &anaFillBox, &anaSchemeBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton, &anaSlopeBox, &anaAverageBox, &anaAvgResetButton, &anaSourceBox }, open && panelPage == 4);
+    show ({ &anaSmoothBox, &anaResolutionBox, &anaPeakBox, &anaFillBox, &anaSchemeBox, &thicknessSliderB, &swatchesAna, &anaRefSaveButton, &anaRefClearButton, &anaSlopeBox, &anaAverageBox, &anaAvgResetButton, &anaSourceBox }, open && panelPage == 4);
 
     show ({ &loudTargetBox, &loudRangeBox, &loudSchemeBox },
           open && panelPage == 5);
@@ -1966,13 +1977,20 @@ void ParallaxEditor::resized()
     {
         auto col = inner;
 
-        label (col, 4, "Signal shown (mid / side)");
+        label (col, 4, "Signal shown");
         anaSourceBox.setBounds (col.removeFromTop (24));
         col.removeFromTop (8);
 
-        label (col, 4, "Smoothing");
-        anaSmoothBox.setBounds (col.removeFromTop (24));
-        col.removeFromTop (8);
+        {
+            auto row = col.removeFromTop (16 + 24 + 8);
+            auto left = row.removeFromLeft (row.getWidth() / 2 - 4);
+            row.removeFromLeft (8);
+
+            label (left, 4, "Smoothing");
+            anaSmoothBox.setBounds (left.removeFromTop (24));
+            label (row, 4, "Resolution");
+            anaResolutionBox.setBounds (row.removeFromTop (24));
+        }
 
         {
             auto row = col.removeFromTop (16 + 24 + 8);
@@ -2923,6 +2941,71 @@ void ParallaxEditor::updateScope()
     scopeFreeLabel = triggerMode == 1 ? "(free, rising 0)" : (triggerMode == 2 ? "(free, falling 0)" : (triggerMode == 3 ? "(free, no trigger)" : "(free)"));
 }
 
+// ---- analyzer engine -------------------------------------------------------------------------------
+// Own FFT for the analyzer (the size can differ from the spectrogram): Hann window, zero padded x2 (the peak of a tone
+// no longer depends on where it falls between two bins), calibrated so that a full-scale sine wave reads exactly 0 dB.
+void ParallaxEditor::rebuildAnalyzerEngine (int n, double sampleRate)
+{
+    anaN = n;
+    anaFs = sampleRate;
+
+    int order = 0;
+    while ((1 << order) < n * anaPad)
+        ++order;
+
+    anaFft = std::make_unique<juce::dsp::FFT> (order);
+    anaWindowTable.assign ((size_t) n, 0.0f);
+
+    for (int i = 0; i < n; ++i)
+        anaWindowTable[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (n - 1));
+
+    const int bins = n * anaPad / 2;
+    anaFftData.assign ((size_t) (n * anaPad * 2), 0.0f);
+    anaPowerNow.assign ((size_t) bins, 0.0f);
+    anaPowerTmp.assign ((size_t) bins, 0.0f);
+    anaDbBins.assign ((size_t) bins, floorDb);
+    anaPowerAvg[0].assign ((size_t) bins, 0.0f);
+    anaPowerAvg[1].assign ((size_t) bins, 0.0f);
+    anaPrimed[0] = anaPrimed[1] = false;
+
+    // how much each new analysis counts in the running average: the bass reacts fast, the treble (noisy by nature)
+    // is averaged more, so noise looks flat instead of rising towards the top
+    anaAlpha.assign ((size_t) bins, 0.5f);
+    const double binHz = sampleRate / (double) (n * anaPad);
+
+    for (int k = 0; k < bins; ++k)
+    {
+        const double f = juce::jmax (1.0, (double) k * binHz);
+        const double u = juce::jlimit (0.0, 1.0, std::log (f / 150.0) / std::log (6000.0 / 150.0));
+        anaAlpha[(size_t) k] = (float) (0.55 + (0.12 - 0.55) * u);
+    }
+}
+
+// power (linear, amplitude squared) of every padded bin; a sine wave of amplitude A gives A^2
+void ParallaxEditor::analyzerPower (const float* samples, std::vector<float>& out)
+{
+    const int total = anaN * anaPad;
+    float sum = 0.0f;
+
+    for (int i = 0; i < anaN; ++i)
+    {
+        anaFftData[(size_t) i] = samples[i] * anaWindowTable[(size_t) i];
+        sum += anaWindowTable[(size_t) i];
+    }
+
+    std::fill (anaFftData.begin() + anaN, anaFftData.begin() + total * 2, 0.0f);
+    anaFft->performFrequencyOnlyForwardTransform (anaFftData.data());
+
+    const float scale = 2.0f / sum;
+    const int bins = total / 2;
+
+    for (int k = 0; k < bins; ++k)
+    {
+        const float m = anaFftData[(size_t) k] * scale;
+        out[(size_t) k] = m * m;
+    }
+}
+
 // Spectrum analyzer: the latest block of sound as a smooth curve (mix of left and right), with an
 // optional peak line. Frequencies are log-spaced, the smoothing works over a fraction of an octave.
 void ParallaxEditor::updateAnalyzer()
@@ -2931,17 +3014,28 @@ void ParallaxEditor::updateAnalyzer()
 
     if (! frozen)
     {
-        audioProcessor.copyLatestSamples (bufL.data(), 0, fftSize);
-        audioProcessor.copyLatestSamples (bufR.data(), 1, fftSize);
+        const int wantedSize = anaResolutionSize[juce::jlimit (0, 2, s.anaResolution.load())];
+        const double sampleRate = audioProcessor.getCurrentSampleRate();
 
-        const float binHz = (float) (audioProcessor.getCurrentSampleRate() / (double) fftSize);
+        if (wantedSize != anaN || std::abs (sampleRate - anaFs) > 0.5)
+        {
+            rebuildAnalyzerEngine (wantedSize, sampleRate);
+            anaPeakDb.fill (floorDb);
+            anaAvgCount = 0.0;
+        }
+
+        audioProcessor.copyLatestSamples (bufL.data(), 0, anaN);
+        audioProcessor.copyLatestSamples (bufR.data(), 1, anaN);
+
+        const float binHz = (float) (anaFs / (double) (anaN * anaPad));
+        const int analysisBins = anaN * anaPad / 2;
         const float ratio = maxFreq / minFreq;
 
         // slope, average mode or source changed: the saved curves no longer match
         {
             const int slopeNow = juce::jlimit (0, 3, s.anaSlope.load());
             const int averageNow = juce::jlimit (0, 2, s.anaAverage.load());
-            const int sourceNow = juce::jlimit (0, 2, s.anaSource.load());
+            const int sourceNow = juce::jlimit (0, 3, s.anaSource.load());
 
             if (slopeNow != anaSlopeShown || sourceNow != anaSourceShown)
             {
@@ -2950,6 +3044,7 @@ void ParallaxEditor::updateAnalyzer()
                 anaAvgCount = 0.0;
                 anaPeakDb.fill (floorDb);
                 anaSideDb.fill (floorDb);
+                anaPrimed[0] = anaPrimed[1] = false;
                 anaSlopeShown = slopeNow;
                 anaSourceShown = sourceNow;
             }
@@ -2961,21 +3056,79 @@ void ParallaxEditor::updateAnalyzer()
             }
         }
 
-        // the curve (dB at every point, with slope and smoothing) of the mid signal (L+R) or the side signal (L-R)
-        auto analyse = [&] (bool side, std::array<float, anaPoints>& out)
+        // the curve (dB at every point, with slope and smoothing). mode: 0 mid (L+R), 1 side (L-R), 3 stereo (power of L and R)
+        auto analyse = [&] (int mode, int slot, std::array<float, anaPoints>& out)
         {
-            for (int i = 0; i < fftSize; ++i)
-                bufMix[(size_t) i] = 0.5f * (bufL[(size_t) i] + (side ? -bufR[(size_t) i] : bufR[(size_t) i]));
+            if (mode == 3)
+            {
+                analyzerPower (bufL.data(), anaPowerNow);
+                analyzerPower (bufR.data(), anaPowerTmp);
 
-            computeLevels (bufMix.data());
+                for (int k = 0; k < analysisBins; ++k)
+                    anaPowerNow[(size_t) k] = 0.5f * (anaPowerNow[(size_t) k] + anaPowerTmp[(size_t) k]);
+            }
+            else
+            {
+                for (int i = 0; i < anaN; ++i)
+                    bufMix[(size_t) i] = 0.5f * (bufL[(size_t) i] + (mode == 1 ? -bufR[(size_t) i] : bufR[(size_t) i]));
 
+                analyzerPower (bufMix.data(), anaPowerNow);
+            }
+
+            // running average of the power (the trebles more than the bass)
+            auto& average = anaPowerAvg[slot];
+
+            if (! anaPrimed[slot])
+            {
+                average = anaPowerNow;
+                anaPrimed[slot] = true;
+            }
+            else
+            {
+                for (int k = 0; k < analysisBins; ++k)
+                    average[(size_t) k] += anaAlpha[(size_t) k] * (anaPowerNow[(size_t) k] - average[(size_t) k]);
+            }
+
+            // 3-bin mean (about one real bin wide: a tone keeps its height, noise gets calmer), then dB.
+            // +1.0 dB makes up for what the 3-bin mean takes from the top of a tone: a full-scale sine reads 0 dB
+            for (int k = 0; k < analysisBins; ++k)
+            {
+                const float left = average[(size_t) juce::jmax (0, k - 1)];
+                const float right = average[(size_t) juce::jmin (analysisBins - 1, k + 1)];
+                const float mean = (left + average[(size_t) k] + right) * (1.0f / 3.0f);
+                anaDbBins[(size_t) k] = juce::jmax (floorDb, 10.0f * std::log10 (mean + 1.0e-12f) + 1.0f);
+            }
+
+            const float tilt = anaSlopeTable[juce::jlimit (0, 3, s.anaSlope.load())];
             std::array<float, anaPoints> raw {};
 
             for (int p = 0; p < anaPoints; ++p)
             {
                 const float f0 = minFreq * std::pow (ratio, (float) p / (float) anaPoints);
                 const float f1 = minFreq * std::pow (ratio, (float) (p + 1) / (float) anaPoints);
-                raw[(size_t) p] = levelAt (levels, f0, f1, binHz, anaSlopeTable[juce::jlimit (0, 3, s.anaSlope.load())]);
+                const float b0 = f0 / binHz, b1 = f1 / binHz;
+                float m;
+
+                if (b1 - b0 < 1.0f)
+                {
+                    // narrow point (bass): interpolate between the two nearest bins
+                    const float b = juce::jlimit (0.0f, (float) (analysisBins - 2), 0.5f * (b0 + b1));
+                    const int i = (int) b;
+                    const float frac = b - (float) i;
+                    m = anaDbBins[(size_t) i] * (1.0f - frac) + anaDbBins[(size_t) i + 1] * frac;
+                }
+                else
+                {
+                    // wide point (treble): the highest bin, so a tone always shows its true level
+                    const int lo = juce::jlimit (0, analysisBins - 1, (int) std::ceil (b0));
+                    const int hi = juce::jlimit (0, analysisBins - 1, (int) std::floor (b1));
+                    m = floorDb;
+
+                    for (int i = lo; i <= hi; ++i)
+                        m = std::max (m, anaDbBins[(size_t) i]);
+                }
+
+                raw[(size_t) p] = m + tilt * std::log2 (std::sqrt (f0 * f1) / 1000.0f);
             }
 
             out = raw;
@@ -3004,12 +3157,12 @@ void ParallaxEditor::updateAnalyzer()
 
         const int source = anaSourceShown;                       // 0 mid, 1 side, 2 both (main curve = mid)
         std::array<float, anaPoints> target {};
-        analyse (source == 1, target);
+        analyse (source == 3 ? 3 : (source == 1 ? 1 : 0), 0, target);
 
         if (source == 2)
         {
             std::array<float, anaPoints> sideTarget {};
-            analyse (true, sideTarget);
+            analyse (1, 1, sideTarget);
 
             for (size_t p = 0; p < (size_t) anaPoints; ++p)
                 anaSideDb[p] += (sideTarget[p] - anaSideDb[p]) * (sideTarget[p] > anaSideDb[p] ? 0.65f : 0.18f);
@@ -4904,7 +5057,7 @@ void ParallaxEditor::drawAnalyzer (juce::Graphics& g)
                 g.strokePath (sidePath, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
 
-            if (anaSourceShown > 0)
+            if ((anaSourceShown == 1 || anaSourceShown == 2))
             {
                 g.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
 

@@ -240,6 +240,7 @@ juce::XmlElement ParallaxProcessor::createSettingsXml() const
     xml.setAttribute ("loudRange",            settings.loudRange.load());
     xml.setAttribute ("loudMode",             settings.loudMode.load());
     xml.setAttribute ("anaSource",            settings.anaSource.load());
+    xml.setAttribute ("anaResolution",        settings.anaResolution.load());
     xml.setAttribute ("anaSlope",             settings.anaSlope.load());
     xml.setAttribute ("anaAverage",           settings.anaAverage.load());
     xml.setAttribute ("loudGraph",            settings.loudGraph.load() ? 1 : 0);
@@ -311,14 +312,15 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     if (includeVisibility) settings.showPhase           = xml.getIntAttribute ("showPhase", 1) != 0;
     if (includeVisibility) settings.showAnalyzer        = xml.getIntAttribute ("showAnalyzer", 1) != 0;
     if (includeVisibility) settings.showLoudness        = xml.getIntAttribute ("showLoudness", 1) != 0;
-    settings.anaSmoothing        = xml.getIntAttribute ("anaSmoothing", 2);
+    settings.anaSmoothing        = juce::jlimit (0, 3, xml.getIntAttribute ("anaSmoothing", 1));
     settings.anaPeak             = xml.getIntAttribute ("anaPeak", 1);
     settings.anaFill             = xml.getIntAttribute ("anaFill", 1);
     settings.anaColour           = colourOf ("anaColour", "ff35e0c2");
     settings.loudTarget          = xml.getIntAttribute ("loudTarget", 3);
     settings.loudRange           = xml.getIntAttribute ("loudRange", 0);
     settings.loudMode            = juce::jlimit (0, 2, xml.getIntAttribute ("loudMode", 0));
-    settings.anaSource           = juce::jlimit (0, 2, xml.getIntAttribute ("anaSource", 0));
+    settings.anaSource           = juce::jlimit (0, 3, xml.getIntAttribute ("anaSource", 3));
+    settings.anaResolution       = juce::jlimit (0, 2, xml.getIntAttribute ("anaResolution", 1));
     settings.anaSlope            = juce::jlimit (0, 3, xml.getIntAttribute ("anaSlope", 0));
     settings.anaAverage          = juce::jlimit (0, 2, xml.getIntAttribute ("anaAverage", 0));
     settings.loudGraph           = xml.getIntAttribute ("loudGraph", 0) != 0;

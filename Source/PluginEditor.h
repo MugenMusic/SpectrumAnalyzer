@@ -406,6 +406,10 @@ private:
     void importSettings();
 
     bool offsetLocked = false;
+    float autoOffsetMs = 0.0f;               // measured: moves the picture so the kick starts on the beat
+    bool autoOffsetValid = false;
+    int autoCounter = 0;
+    void estimateKickDelay (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive);
     juce::uint32 lastOffsetChange = 0;
     void applyOffsetLock();
     bool scopeLimited = false;
@@ -488,7 +492,7 @@ private:
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
     juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider, scopeGainSlider, scopeGlowSlider;
     CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearCorrelation, gearLoudness;
-    juce::TextButton offsetLockButton { "Lock" }, scopeSaveImageButton { "Save PNG..." };
+    juce::TextButton offsetLockButton { "Lock" }, autoAlignButton { "Auto" }, scopeSaveImageButton { "Save PNG..." };
     juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" }, anaAvgResetButton { "Restart average" };
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
     struct PanelLabel { juce::String text; juce::Rectangle<int> rect; int page; };

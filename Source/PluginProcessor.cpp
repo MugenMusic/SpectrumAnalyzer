@@ -274,6 +274,7 @@ juce::XmlElement ParallaxProcessor::createSettingsXml() const
     xml.setAttribute ("anaScheme",            settings.anaScheme.load());
     xml.setAttribute ("scopeScheme",          settings.scopeScheme.load());
     xml.setAttribute ("scopeDelta",           settings.scopeDelta.load());
+    xml.setAttribute ("scopeAutoAlign",       settings.scopeAutoAlign.load());
     xml.setAttribute ("scopeToneHz",          (double) settings.scopeToneHz.load());
     xml.setAttribute ("scopeToneCycles",      settings.scopeToneCycles.load());
     xml.setAttribute ("scopeGlow",            (double) settings.scopeGlow.load());
@@ -313,7 +314,7 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     if (includeVisibility) settings.showAnalyzer        = xml.getIntAttribute ("showAnalyzer", 1) != 0;
     if (includeVisibility) settings.showLoudness        = xml.getIntAttribute ("showLoudness", 1) != 0;
     settings.anaSmoothing        = juce::jlimit (0, 3, xml.getIntAttribute ("anaSmoothing", 1));
-    settings.anaPeak             = xml.getIntAttribute ("anaPeak", 1);
+    settings.anaPeak             = juce::jlimit (0, 4, xml.getIntAttribute ("anaPeak", 1));
     settings.anaFill             = xml.getIntAttribute ("anaFill", 1);
     settings.anaColour           = colourOf ("anaColour", "ff35e0c2");
     settings.loudTarget          = xml.getIntAttribute ("loudTarget", 3);
@@ -354,6 +355,7 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.anaScheme           = juce::jlimit (0, 5, xml.getIntAttribute ("anaScheme", 0));
     settings.scopeScheme         = juce::jlimit (0, 4, xml.getIntAttribute ("scopeScheme", 0));
     settings.scopeDelta          = xml.getIntAttribute ("scopeDelta", 0) != 0 ? 1 : 0;
+    settings.scopeAutoAlign      = xml.getIntAttribute ("scopeAutoAlign", 1) != 0 ? 1 : 0;
     settings.scopeToneHz         = (float) juce::jlimit (10.0, 10000.0, xml.getDoubleAttribute ("scopeToneHz", 55.0));
     settings.scopeToneCycles     = juce::jlimit (0, 2, xml.getIntAttribute ("scopeToneCycles", 1));
     settings.scopeGlow           = (float) juce::jlimit (0.0, 1.0, xml.getDoubleAttribute ("scopeGlow", 0.0));

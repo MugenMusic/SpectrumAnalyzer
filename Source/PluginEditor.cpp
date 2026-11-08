@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.18";
+    constexpr const char* pluginVersionText = "v0.9.19";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -641,6 +641,18 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     };
     addChildComponent (offsetLockButton);
 
+    autoAlignButton.setClickingTogglesState (true);
+    autoAlignButton.setToggleState (s.scopeAutoAlign.load() != 0, juce::dontSendNotification);
+    autoAlignButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
+    autoAlignButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2f7d6b));
+    autoAlignButton.onClick = [this]
+    {
+        audioProcessor.settings.scopeAutoAlign = autoAlignButton.getToggleState() ? 1 : 0;
+        autoOffsetValid = false;
+        autoOffsetMs = 0.0f;
+    };
+    addChildComponent (autoAlignButton);
+
     scopeColourModeBox.addItem ("Solid colours", 1);
     scopeColourModeBox.addItem ("By frequency", 2);
     scopeColourModeBox.setSelectedId (s.scopeTint.load() != 0 ? 2 : 1, juce::dontSendNotification);
@@ -822,9 +834,11 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addChildComponent (anaSmoothBox);
 
     anaPeakBox.addItem ("Off", 1);
-    anaPeakBox.addItem ("Hold and fall", 2);
+    anaPeakBox.addItem ("Fast fall", 4);
+    anaPeakBox.addItem ("Medium fall", 2);
+    anaPeakBox.addItem ("Slow fall", 5);
     anaPeakBox.addItem ("Hold for ever (double-click resets)", 3);
-    anaPeakBox.setSelectedId (juce::jlimit (0, 2, s.anaPeak.load()) + 1, juce::dontSendNotification);
+    anaPeakBox.setSelectedId (juce::jlimit (0, 4, s.anaPeak.load()) + 1, juce::dontSendNotification);
     anaPeakBox.onChange = [this] { audioProcessor.settings.anaPeak = anaPeakBox.getSelectedId() - 1; };
     addChildComponent (anaPeakBox);
 
@@ -1096,6 +1110,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeGlowSlider.setTooltip ("Soft glow around the line, like the phosphor of an old oscilloscope (double-click: off)");
     scopeSaveImageButton.setTooltip ("Saves the scope as a high-resolution PNG image");
     scopeChannelBox.setTooltip ("What the scope draws: the left side, the right side, the mono sum (what a phone or club sub plays), or both");
+    autoAlignButton.setTooltip ("Measures the delay between the beat and the start of the kick and corrects it by itself, so the kick starts exactly on the beat. The offset below is then only needed when a lot of plugin latency is added");
     offsetLockButton.setTooltip ("Stops the offset from moving by accident. It locks itself ten seconds after the last change");
     scopeGainSlider.setTooltip ("Makes the picture bigger or smaller. It only changes what you see, never the sound (double-click: back to -3 dB)");
     scopeClipBox.setTooltip ("Red marks where the sound goes above 0 dBFS (it would distort in a 16 or 24-bit export)");
@@ -1119,7 +1134,7 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
 
     anaSourceBox.setTooltip ("Mid is what is in the centre (L+R). Side is what makes the sound wide (L-R)");
     anaSmoothBox.setTooltip ("How much the curve is smoothed, in fractions of an octave");
-    anaPeakBox.setTooltip ("A line that remembers the highest level of each frequency");
+    anaPeakBox.setTooltip ("A line that remembers the highest level of each frequency, then falls. Fast, Medium or Slow set how long it stays and how quickly it falls. It always falls quickly when the sound stops");
     anaFillBox.setTooltip ("Fill the area under the curve, or draw only the line");
     swatchesAna.setTooltip ("Color of the analyzer curve");
     anaResolutionBox.setTooltip ("Detail of the analysis. Detailed shows the bass more exactly but reacts slower; Fast reacts quicker");
@@ -1274,6 +1289,7 @@ void ParallaxEditor::syncControlsFromSettings()
     scopeTimeBox.setSelectedId (juce::jlimit (0, numScopeOptions - 1, s.scopeTime.load()) + 1, quiet);
     scopeFilterBox.setSelectedId (juce::jlimit (0, ParallaxProcessor::numScopeFilters - 1, s.scopeFilter.load()) + 1, quiet);
     scopeOffsetSlider.setValue ((double) s.scopeOffsetMs.load(), quiet);
+    autoAlignButton.setToggleState (s.scopeAutoAlign.load() != 0, quiet);
     scopeGainSlider.setValue ((double) s.scopeGainDb.load(), quiet);
     scopeChannelBox.setSelectedId (juce::jlimit (0, 4, s.scopeChannel.load()) + 1, quiet);
     scopeColourModeBox.setSelectedId (s.scopeTint.load() != 0 ? 2 : 1, quiet);
@@ -1299,7 +1315,7 @@ void ParallaxEditor::syncControlsFromSettings()
 
     anaSmoothBox.setSelectedId (juce::jlimit (0, 3, s.anaSmoothing.load()) + 1, quiet);
     anaResolutionBox.setSelectedId (juce::jlimit (0, 2, s.anaResolution.load()) + 1, quiet);
-    anaPeakBox.setSelectedId (juce::jlimit (0, 2, s.anaPeak.load()) + 1, quiet);
+    anaPeakBox.setSelectedId (juce::jlimit (0, 4, s.anaPeak.load()) + 1, quiet);
     anaFillBox.setSelectedId (s.anaFill.load() != 0 ? 1 : 2, quiet);
     anaSourceBox.setSelectedId (juce::jlimit (0, 3, s.anaSource.load()) + 1, quiet);
     anaSlopeBox.setSelectedId (juce::jlimit (0, 3, s.anaSlope.load()) + 1, quiet);
@@ -1492,7 +1508,7 @@ void ParallaxEditor::updatePanelVisibility()
           open && panelPage == 1);
 
     show ({ &scopeToneSlider, &scopeToneCyclesBox }, open && panelPage == 2 && toneSelected());
-    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSchemeBox, &scopeSaveImageButton }, open && panelPage == 2);
+    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &autoAlignButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSchemeBox, &scopeSaveImageButton }, open && panelPage == 2);
 
     show ({ &gonioStyleBox, &gonioGainBox, &gonioViewBox, &gonioPersistBox, &gonioSchemeBox },
           open && panelPage == 3);
@@ -1887,10 +1903,12 @@ void ParallaxEditor::resized()
         scopeGainSlider.setBounds (col.removeFromTop (22));
         col.removeFromTop (8);
 
-        label (col, 2, "Scope offset (beat sync)");
+        label (col, 2, "Extra offset (only for a lot of plugin latency)");
         {
             auto row = col.removeFromTop (22);
             offsetLockButton.setBounds (row.removeFromRight (58));
+            row.removeFromRight (4);
+            autoAlignButton.setBounds (row.removeFromRight (46));
             row.removeFromRight (4);
             scopeOffsetSlider.setBounds (row);
         }
@@ -2555,6 +2573,113 @@ void ParallaxEditor::addSpectrogramColumn()
 // (1/4, 1/8 ...) and the DAW playing, the window is placed on the exact beat grid: the sample that
 // plays on the beat is drawn exactly on the beat line. Otherwise the window is aligned on a rising
 // zero crossing so it stays still. An optional low-pass filter is applied without any delay.
+// Auto-align: looks at the last beats, finds where the kick (or the first strong attack) really starts around every beat line
+// and takes the typical delay. The picture is then moved by that amount, so the kick starts exactly on the beat whatever the
+// latency of the host and the plugins before this one. Nothing is changed when there is no clear kick on the beats.
+void ParallaxEditor::estimateKickDelay (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive)
+{
+    auto& proc = audioProcessor;
+    auto ms = [&] (double v) { return (int64_t) std::llround (v * 0.001 * fs); };
+
+    // the sidechain (the kick alone) if it carries signal, otherwise the mono sum
+    int ring = 0;
+
+    if (sideActive)
+    {
+        float peak = 0.0f;
+        for (int64_t i = 0; i < ms (500.0); i += 16)
+            peak = std::max (peak, std::abs (proc.readScopeSample (1, nowAbs - 1 - i)));
+
+        if (peak > 0.003f)
+            ring = 1;
+    }
+
+    constexpr double preMs = 40.0, postMs = 160.0, tailMs = 250.0, settleMs = 20.0;
+    const float coefficient = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 300.0f / (float) fs);
+    const int64_t settle = ms (settleMs), win = juce::jmax<int64_t> (2, ms (5.0));
+
+    std::vector<float> envelope;
+    std::vector<double> delays;
+    const double lastBoundary = std::floor (nowPpq);
+
+    for (int j = 1; j <= 12; ++j)
+    {
+        const int64_t boundary = nowAbs - (int64_t) std::llround ((nowPpq - (lastBoundary - (double) j)) * samplesPerQuarter);
+
+        if (boundary - ms (preMs + settleMs) - 1 < 0 || nowAbs - boundary < ms (tailMs + 10.0))
+            continue;
+
+        const int64_t start = boundary - ms (preMs) - settle;
+        const int n = (int) (ms (tailMs) + ms (preMs) + settle);
+        envelope.assign ((size_t) n, 0.0f);
+
+        float e = 0.0f, loudest = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            e += coefficient * (std::abs (proc.readScopeSample (ring, start + i)) - e);
+            envelope[(size_t) i] = e;
+
+            if (i >= settle)
+                loudest = std::max (loudest, e);
+        }
+
+        if (loudest < 0.01f)                                  // too quiet (-40 dB): nothing to measure
+            continue;
+
+        const int lastIndex = juce::jmin ((int) (n - 1), (int) (settle + ms (preMs + postMs)));
+        float bestRise = 0.0f;
+        int bestIndex = -1;
+
+        for (int i = (int) (settle + win); i <= lastIndex; ++i)
+        {
+            const float rise = envelope[(size_t) i] - envelope[(size_t) (i - win)];
+
+            if (rise > bestRise)
+            {
+                bestRise = rise;
+                bestIndex = i;
+            }
+        }
+
+        if (bestIndex < 0 || bestRise < 0.25f * loudest)      // no clear attack near this beat
+            continue;
+
+        const float threshold = envelope[(size_t) (bestIndex - win)] + 0.1f * bestRise;
+        int onset = bestIndex;
+
+        while (onset > settle && envelope[(size_t) (onset - 1)] > threshold)
+            --onset;
+
+        delays.push_back ((double) ((start + onset) - boundary) * 1000.0 / fs);
+    }
+
+    if (delays.size() < 4)
+        return;                                               // not sure: keep what we had
+
+    std::sort (delays.begin(), delays.end());
+    const double median = delays[delays.size() / 2];
+
+    std::vector<double> deviations;
+    for (const double d : delays)
+        deviations.push_back (std::abs (d - median));
+    std::sort (deviations.begin(), deviations.end());
+
+    if (deviations[deviations.size() / 2] > 4.0)              // the beats disagree: do not trust it
+        return;
+
+    const float target = (float) -median;
+
+    if (! autoOffsetValid)
+    {
+        autoOffsetMs = target;
+        autoOffsetValid = true;
+    }
+    else if (std::abs (target - autoOffsetMs) > 0.3f)
+    {
+        autoOffsetMs += (target - autoOffsetMs) * 0.4f;
+    }
+}
+
 void ParallaxEditor::updateScope()
 {
     const auto& settings = audioProcessor.settings;
@@ -2603,7 +2728,7 @@ void ParallaxEditor::updateScope()
     if (frozen)
     {
         const std::array<double, 10> signature = { (double) settings.scopeTime.load(), (double) settings.scopeFilter.load(),
-                                                   (double) settings.scopeTrigger.load(), (double) settings.scopeOffsetMs.load(),
+                                                   (double) settings.scopeTrigger.load(), (double) settings.scopeOffsetMs.load() + (double) autoOffsetMs * 1000.0,
                                                    (double) settings.scopeChannel.load(), (double) scopeZoom, (double) scopeViewStart,
                                                    proc.isSidechainActive() ? 1.0 : 0.0, (double) settings.scopeDelta.load(),
                                                    (double) settings.scopeToneHz.load() * 4.0 + (double) settings.scopeToneCycles.load() };
@@ -2665,7 +2790,14 @@ void ParallaxEditor::updateScope()
         const double nowPpq = host.ppqStart + (double) (nowAbs - host.absStart) / samplesPerQuarter;
         // offset: moves the picture in time (positive = to the right). The window that is current is the one
         // whose shifted start has already been reached.
-        const int64_t offsetSamples = (int64_t) std::llround ((double) settings.scopeOffsetMs.load() * 0.001 * fs);
+        // the auto-align measures how late (or early) the kick really starts and moves the picture to match
+        const bool autoOn = settings.scopeAutoAlign.load() != 0;
+
+        if (autoOn && ! snapValid && (++autoCounter % 6) == 0)
+            estimateKickDelay (nowAbs, nowPpq, samplesPerQuarter, fs, sideActive);
+
+        const double totalOffsetMs = (double) settings.scopeOffsetMs.load() + ((autoOn && autoOffsetValid) ? (double) autoOffsetMs : 0.0);
+        const int64_t offsetSamples = (int64_t) std::llround (totalOffsetMs * 0.001 * fs);
         const double startPpq = std::floor ((nowPpq + (double) offsetSamples / samplesPerQuarter) / quarters) * quarters;
 
         const int64_t gridStartAbs = nowAbs - (int64_t) std::llround ((nowPpq - startPpq) * samplesPerQuarter);
@@ -3191,7 +3323,19 @@ void ParallaxEditor::updateAnalyzer()
         }
 
         // movement: fast up, slower down; peak line: hold, then fall (or hold for ever)
-        const int peakMode = juce::jlimit (0, 2, s.anaPeak.load());
+        const int peakMode = juce::jlimit (0, 4, s.anaPeak.load());
+
+        // how long the peak stays (frames at 30 per second) and how fast it falls (dB per frame) in each mode
+        struct PeakShape { int hold; float fall; };
+        const PeakShape shapes[5] = { { 0, 0.0f }, { 45, 0.6f }, { 0, 0.0f }, { 6, 2.0f }, { 90, 0.25f } };
+        const PeakShape shape = shapes[peakMode];
+
+        // when the sound stops, the peaks do not wait: they drop away quickly (except in "hold for ever")
+        float loudestNow = floorDb;
+        for (const float v : target)
+            loudestNow = std::max (loudestNow, v);
+
+        const bool silent = loudestNow < -70.0f;
 
         for (size_t p = 0; p < (size_t) anaPoints; ++p)
         {
@@ -3205,14 +3349,23 @@ void ParallaxEditor::updateAnalyzer()
             else if (current >= anaPeakDb[p])
             {
                 anaPeakDb[p] = current;
-                anaHold[p] = 45;                                     // 1.5 s
+                anaHold[p] = shape.hold;
             }
-            else if (peakMode == 1)
+            else if (peakMode != 2)
             {
-                if (anaHold[p] > 0)
+                if (silent)
+                {
+                    anaHold[p] = 0;
+                    anaPeakDb[p] = std::max (current, anaPeakDb[p] - 4.0f);
+                }
+                else if (anaHold[p] > 0)
+                {
                     --anaHold[p];
+                }
                 else
-                    anaPeakDb[p] = std::max (current, anaPeakDb[p] - 0.6f);
+                {
+                    anaPeakDb[p] = std::max (current, anaPeakDb[p] - shape.fall);
+                }
             }
         }
     }
@@ -4194,6 +4347,9 @@ void ParallaxEditor::drawScope (juce::Graphics& g, juce::Rectangle<float> area)
 
     if (scopeDeltaShown)
         title += "   DELTA: input - sidechain";
+
+    if (scopeSynced && s.scopeAutoAlign.load() != 0 && autoOffsetValid)
+        title += "   auto-align " + juce::String (autoOffsetMs >= 0.0f ? "+" : "") + juce::String (autoOffsetMs, 1) + " ms";
 
     if (scopeZoomShown > 1.01f)
         title += "   ZOOM x" + juce::String (scopeZoomShown, scopeZoomShown < 10.0f ? 1 : 0) + "  (double-click: back)";

@@ -25,18 +25,33 @@ jobs:
       - name: Compilar
         run: cmake --build build --config Release --parallel
 
-      - name: Empacotar (Mac)
+      # ---------------------------------------------------------------- Mac
+      - name: Empacotar e criar instalador (Mac)
         if: runner.os == 'macOS'
         run: |
-          cd build/SpectrumAnalyzer_artefacts/Release/VST3
-          codesign --force --deep -s - *.vst3
-          zip -r -y "$GITHUB_WORKSPACE/SpectrumAnalyzer-Mac-VST3.zip" *.vst3
+          VERSION=$(grep -oE 'VERSION [0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt | head -1 | cut -d' ' -f2)
+          VST=$(ls -d build/SpectrumAnalyzer_artefacts/Release/VST3/*.vst3 | head -1)
+          echo "Versao $VERSION, plugin: $VST"
+          codesign --force --deep -s - "$VST"
 
-      - name: Empacotar (Windows)
-        if: runner.os == 'Windows'
-        run: Compress-Archive -Path "build/SpectrumAnalyzer_artefacts/Release/VST3/*" -DestinationPath SpectrumAnalyzer-Windows-VST3.zip
+          # zip simples (como antes)
+          (cd "$(dirname "$VST")" && zip -r -y "$GITHUB_WORKSPACE/SpectrumAnalyzer-Mac-VST3.zip" "$(basename "$VST")")
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SpectrumAnalyzer-${{ matrix.name }}
-          path: SpectrumAnalyzer-*-VST3.zip
+          # instalador .pkg
+          rm -rf pkgroot && mkdir pkgroot
+          cp -R "$VST" "pkgroot/Mugen Parallax.vst3"
+          chmod +x installer/mac/scripts/postinstall
+          pkgbuild --analyze --root pkgroot component.plist
+          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" component.plist || true
+          pkgbuild --root pkgroot --component-plist component.plist \
+            --identifier com.mugen.parallax.vst3 --version "$VERSION" \
+            --install-location "/Library/Audio/Plug-Ins/VST3" \
+            --scripts installer/mac/scripts component.pkg
+          sed "s/@VERSION@/$VERSION/" installer/mac/distribution.xml > distribution.xml
+          productbuild --distribution distribution.xml --resources installer/mac/resources \
+            --package-path . "MugenParallax-$VERSION-Mac.pkg"
+
+          # disco (.dmg) com o instalador e os manuais
+          rm -rf dmgroot && mkdir dmgroot
+          cp "MugenParallax-$VERSION-Mac.pkg" dmgroot/
+          cp docs/Manual_EN.pdf

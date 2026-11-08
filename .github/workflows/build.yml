@@ -42,7 +42,7 @@ jobs:
           cp -R "$VST" "pkgroot/Mugen Parallax.vst3"
           chmod +x installer/mac/scripts/postinstall
           pkgbuild --analyze --root pkgroot component.plist
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" component.plist || true
+          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" component.plist || /usr/libexec/PlistBuddy -c "Add :0:BundleIsRelocatable bool false" component.plist || true
           pkgbuild --root pkgroot --component-plist component.plist \
             --identifier com.mugen.parallax.vst3 --version "$VERSION" \
             --install-location "/Library/Audio/Plug-Ins/VST3" \
@@ -52,6 +52,38 @@ jobs:
             --package-path . "MugenParallax-$VERSION-Mac.pkg"
 
           # disco (.dmg) com o instalador e os manuais
-          rm -rf dmgroot && mkdir dmgroot
-          cp "MugenParallax-$VERSION-Mac.pkg" dmgroot/
-          cp docs/Manual_EN.pdf
+          rm -rf dmgroot
+          mkdir -p dmgroot
+          ls -la docs || true
+          cp -f "MugenParallax-$VERSION-Mac.pkg" dmgroot/
+          for f in docs/Manual_EN.pdf docs/Manual_PT.pdf docs/README.txt; do
+            if [ -f "$f" ]; then cp -f "$f" dmgroot/; fi
+          done
+          hdiutil create -volname "Mugen Parallax" -srcfolder dmgroot -ov -format UDZO "MugenParallax-$VERSION-Mac.dmg"
+
+      # ------------------------------------------------------------ Windows
+      - name: Empacotar e criar instalador (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'VERSION (\d+\.\d+\.\d+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          Write-Host "Versao $version"
+
+          # zip simples (como antes)
+          Compress-Archive -Path "build/SpectrumAnalyzer_artefacts/Release/VST3/*" -DestinationPath SpectrumAnalyzer-Windows-VST3.zip
+
+          # instalador (Inno Setup)
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $vstDir = Join-Path $env:GITHUB_WORKSPACE "build/SpectrumAnalyzer_artefacts/Release/VST3"
+          & $iscc "/DAppVersion=$version" "/DVstDir=$vstDir" "installer/windows/MugenParallax.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup falhou" }
+          Copy-Item "dist/*.exe" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpectrumAnalyzer-${{ matrix.name }}
+          path: |
+            SpectrumAnalyzer-*-VST3.zip
+            MugenParallax-*-Mac.dmg
+            MugenParallax-*-Windows-Setup.exe

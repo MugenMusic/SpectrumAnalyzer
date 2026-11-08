@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.23";
+    constexpr const char* pluginVersionText = "v1.0.0";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;

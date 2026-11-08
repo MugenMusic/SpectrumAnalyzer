@@ -327,7 +327,7 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.loudGraph           = xml.getIntAttribute ("loudGraph", 0) != 0;
     settings.spectroZoom         = juce::jlimit (0, 4, xml.getIntAttribute ("spectroZoom", 0));
     settings.scopeTrigger        = juce::jlimit (0, 3, xml.getIntAttribute ("scopeTrigger", 0));
-    settings.loudScheme          = juce::jlimit (0, 7, xml.getIntAttribute ("loudScheme", 0));
+    settings.loudScheme          = juce::jlimit (0, 9, xml.getIntAttribute ("loudScheme", 0));
     settings.loudColourLow       = colourOf ("loudColourLow", "ff3aa0ff");
     settings.loudColourTarget    = colourOf ("loudColourTarget", "ff3ddc84");
     settings.loudColourOver      = colourOf ("loudColourOver", "ffff4d4d");
@@ -351,9 +351,9 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.scopeTint           = xml.getIntAttribute ("scopeTint", 0) != 0 ? 1 : 0;
     settings.gonioView           = juce::jlimit (0, 2, xml.getIntAttribute ("gonioView", 0));
     settings.gonioPersist        = juce::jlimit (0, 2, xml.getIntAttribute ("gonioPersist", 1));
-    settings.gonioScheme         = juce::jlimit (0, 7, xml.getIntAttribute ("gonioScheme", 0));
-    settings.anaScheme           = juce::jlimit (0, 8, xml.getIntAttribute ("anaScheme", 0));
-    settings.scopeScheme         = juce::jlimit (0, 7, xml.getIntAttribute ("scopeScheme", 0));
+    settings.gonioScheme         = juce::jlimit (0, 9, xml.getIntAttribute ("gonioScheme", 0));
+    settings.anaScheme           = juce::jlimit (0, 10, xml.getIntAttribute ("anaScheme", 0));
+    settings.scopeScheme         = juce::jlimit (0, 9, xml.getIntAttribute ("scopeScheme", 0));
     settings.scopeDelta          = xml.getIntAttribute ("scopeDelta", 0) != 0 ? 1 : 0;
     settings.scopeAutoAlign      = xml.getIntAttribute ("scopeAutoAlign", 0) != 0 ? 1 : 0;
     settings.scopeToneHz         = (float) juce::jlimit (10.0, 10000.0, xml.getDoubleAttribute ("scopeToneHz", 55.0));
@@ -365,7 +365,7 @@ void ParallaxProcessor::applySettingsXml (const juce::XmlElement& xml, bool incl
     settings.gonioGain           = xml.getIntAttribute ("gonioGain", 4);
     settings.gonioColour         = colourOf ("gonioColour", "ff3aa0ff");
     settings.corrSpeed           = xml.getIntAttribute ("corrSpeed", 1);
-    settings.corrScheme          = juce::jlimit (0, 7, xml.getIntAttribute ("corrScheme", 0));
+    settings.corrScheme          = juce::jlimit (0, 9, xml.getIntAttribute ("corrScheme", 0));
     settings.corrColourNeg       = colourOf ("corrColourNeg", "ffff4fb8");
     settings.corrColourPos       = colourOf ("corrColourPos", "ff35e0c2");
     settings.signatureStyle      = xml.getIntAttribute ("signatureStyle", 0);

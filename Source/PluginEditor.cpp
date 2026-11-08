@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.21";
+    constexpr const char* pluginVersionText = "v0.9.22";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -108,8 +108,8 @@ namespace
     }
 
     // colour schemes (Classic, Neon, Sunset, Mono): [scheme][tool: analyzer, scope, goniometer][main, second colour]
-    constexpr int numSchemes = 8;
-    constexpr juce::uint32 schemeTable[8][3][2] =
+    constexpr int numSchemes = 10;
+    constexpr juce::uint32 schemeTable[10][3][2] =
     {
         { { 0xff35e0c2, 0xff35e0c2 }, { 0xff35e0c2, 0xffff9a3c }, { 0xff3aa0ff, 0xff35e0c2 } },     // classic
         { { 0xff3ad0ff, 0xffff4fb8 }, { 0xff3ad0ff, 0xffff4fb8 }, { 0xff3ad0ff, 0xffff4fb8 } },     // neon
@@ -118,7 +118,9 @@ namespace
         { { 0xff35e0c2, 0xffff9a3c }, { 0xff35e0c2, 0xffff9a3c }, { 0xff35e0c2, 0xffff9a3c } },     // aurora (green - orange)
         { { 0xffff5a3c, 0xffffd23c }, { 0xffff5a3c, 0xffffd23c }, { 0xffff5a3c, 0xffffd23c } },     // ember (red - yellow)
         { { 0xff3a7bff, 0xff7fe8ff }, { 0xff3a7bff, 0xff7fe8ff }, { 0xff3a7bff, 0xff7fe8ff } },     // ocean (blue - ice)
-        { { 0xff8a5cff, 0xffff4fd8 }, { 0xff8a5cff, 0xffff4fd8 }, { 0xff8a5cff, 0xffff4fd8 } }      // orchid (violet - magenta)
+        { { 0xff8a5cff, 0xffff4fd8 }, { 0xff8a5cff, 0xffff4fd8 }, { 0xff8a5cff, 0xffff4fd8 } },     // orchid (violet - magenta)
+        { { 0xff39ff14, 0xfff5ff1f }, { 0xff39ff14, 0xfff5ff1f }, { 0xff39ff14, 0xfff5ff1f } },     // toxic (neon green - neon yellow)
+        { { 0xffbf00ff, 0xffff6a00 }, { 0xffbf00ff, 0xffff6a00 }, { 0xffbf00ff, 0xffff6a00 } }      // voltage (neon purple - neon orange)
     };
 
     constexpr float phaseColumnWidth = 270.0f;
@@ -721,6 +723,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeSchemeBox.addItem ("Ember (red - yellow)", 6);
     scopeSchemeBox.addItem ("Ocean (blue - ice)", 7);
     scopeSchemeBox.addItem ("Orchid (violet - magenta)", 8);
+    scopeSchemeBox.addItem ("Toxic (neon green - yellow)", 9);
+    scopeSchemeBox.addItem ("Voltage (neon purple - orange)", 10);
     scopeSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.scopeScheme.load()) + 1, juce::dontSendNotification);
     scopeSchemeBox.onChange = [this] { audioProcessor.settings.scopeScheme = scopeSchemeBox.getSelectedId() - 1; scopeTintValid = false; };
     addChildComponent (scopeSchemeBox);
@@ -773,6 +777,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     gonioSchemeBox.addItem ("Ember (red - yellow)", 6);
     gonioSchemeBox.addItem ("Ocean (blue - ice)", 7);
     gonioSchemeBox.addItem ("Orchid (violet - magenta)", 8);
+    gonioSchemeBox.addItem ("Toxic (neon green - yellow)", 9);
+    gonioSchemeBox.addItem ("Voltage (neon purple - orange)", 10);
     gonioSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.gonioScheme.load()) + 1, juce::dontSendNotification);
     gonioSchemeBox.onChange = [this] { audioProcessor.settings.gonioScheme = gonioSchemeBox.getSelectedId() - 1; };
     addChildComponent (gonioSchemeBox);
@@ -811,6 +817,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     corrSchemeBox.addItem ("Ember (yellow - red)", 6);
     corrSchemeBox.addItem ("Ocean (ice - blue)", 7);
     corrSchemeBox.addItem ("Orchid (magenta - violet)", 8);
+    corrSchemeBox.addItem ("Toxic (yellow - neon green)", 9);
+    corrSchemeBox.addItem ("Voltage (purple - orange)", 10);
     corrSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.corrScheme.load()) + 1, juce::dontSendNotification);
     corrSchemeBox.onChange = [this] { audioProcessor.settings.corrScheme = corrSchemeBox.getSelectedId() - 1; };
     addChildComponent (corrSchemeBox);
@@ -906,7 +914,9 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     anaSchemeBox.addItem ("Ember (red - yellow)", 6);
     anaSchemeBox.addItem ("Ocean (blue - ice)", 7);
     anaSchemeBox.addItem ("Orchid (violet - magenta)", 8);
-    anaSchemeBox.addItem ("Custom", 9);
+    anaSchemeBox.addItem ("Toxic (neon green - yellow)", 9);
+    anaSchemeBox.addItem ("Voltage (neon purple - orange)", 10);
+    anaSchemeBox.addItem ("Custom", 11);
     anaSchemeBox.setSelectedId (juce::jlimit (0, numSchemes, s.anaScheme.load()) + 1, juce::dontSendNotification);
     anaSchemeBox.onChange = [this] { audioProcessor.settings.anaScheme = anaSchemeBox.getSelectedId() - 1; };
     addChildComponent (anaSchemeBox);
@@ -947,6 +957,8 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     loudSchemeBox.addItem ("Ember (yellow - orange - red)", 6);
     loudSchemeBox.addItem ("Ocean (blue - ice - red)", 7);
     loudSchemeBox.addItem ("Orchid (violet - magenta - red)", 8);
+    loudSchemeBox.addItem ("Toxic (blue - neon green - yellow)", 9);
+    loudSchemeBox.addItem ("Voltage (purple - orange - yellow)", 10);
     loudSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.loudScheme.load()) + 1, juce::dontSendNotification);
     loudSchemeBox.onChange = [this] { audioProcessor.settings.loudScheme = loudSchemeBox.getSelectedId() - 1; };
     addChildComponent (loudSchemeBox);
@@ -1166,13 +1178,13 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     updatePanelVisibility();
 
     setResizable (true, true);
-    setResizeLimits (1000, 600, 2200, 1300);
+    updateResizeLimits();
 
     {
         const int savedWidth = s.editorWidth.load();
         const int savedHeight = s.editorHeight.load();
-        setSize (savedWidth >= 1000 ? juce::jmin (savedWidth, 2200) : 1200,
-                 savedHeight >= 600 ? juce::jmin (savedHeight, 1300) : 680);
+        setSize (savedWidth >= minWidthNow ? juce::jmin (savedWidth, 2200) : 1200,
+                 savedHeight >= minHeightNow ? juce::jmin (savedHeight, 1300) : 680);
     }
 
     startTimerHz (30);   // refresh 30 times per second
@@ -1769,9 +1781,29 @@ juce::Rectangle<float> ParallaxEditor::getCorrelationBounds() const
     return column;
 }
 
+// with only one analyzer on screen the window may shrink much more
+void ParallaxEditor::updateResizeLimits()
+{
+    const auto& s = audioProcessor.settings;
+    const int shown = (s.showSpectrogram.load() ? 1 : 0) + (s.showScope.load() ? 1 : 0) + (s.showPhase.load() ? 1 : 0)
+                    + (s.showAnalyzer.load() ? 1 : 0) + (s.showLoudness.load() ? 1 : 0);
+
+    if (shown == lastShownCount)
+        return;
+
+    lastShownCount = shown;
+    const bool single = shown <= 1;
+    minWidthNow = single ? 820 : 1000;
+    minHeightNow = single ? 380 : 600;
+    setResizeLimits (minWidthNow, minHeightNow, 2200, 1300);
+
+    if (getWidth() < minWidthNow || getHeight() < minHeightNow)
+        setSize (juce::jmax (getWidth(), minWidthNow), juce::jmax (getHeight(), minHeightNow));
+}
+
 void ParallaxEditor::resized()
 {
-    if (getWidth() >= 1000 && getHeight() >= 600)                     // remember the size of the window
+    if (getWidth() >= minWidthNow && getHeight() >= minHeightNow)     // remember the size of the window
     {
         audioProcessor.settings.editorWidth = getWidth();
         audioProcessor.settings.editorHeight = getHeight();
@@ -4101,6 +4133,8 @@ void ParallaxEditor::timerCallback()
     if (settings.showScope.load())
         syncScopeBar();
 
+    updateResizeLimits();
+
     // the tone controls only show up when that window is chosen
     if (toneSelected() != lastToneSelected)
     {
@@ -4166,7 +4200,9 @@ juce::Colour ParallaxEditor::corrColourFor (float c) const
     else if (scheme == 4) { negative = juce::Colour (0xffff9a3c); positive = juce::Colour (0xff35e0c2); }   // aurora
     else if (scheme == 5) { negative = juce::Colour (0xffffd23c); positive = juce::Colour (0xffff4d2e); }   // ember
     else if (scheme == 6) { negative = juce::Colour (0xff7fe8ff); positive = juce::Colour (0xff3a7bff); }   // ocean
-    else                  { negative = juce::Colour (0xffff4fd8); positive = juce::Colour (0xff8a5cff); }   // orchid
+    else if (scheme == 7) { negative = juce::Colour (0xffff4fd8); positive = juce::Colour (0xff8a5cff); }   // orchid
+    else if (scheme == 8) { negative = juce::Colour (0xfff5ff1f); positive = juce::Colour (0xff39ff14); }   // toxic
+    else                  { negative = juce::Colour (0xffbf00ff); positive = juce::Colour (0xffff6a00); }   // voltage
 
     return negative.interpolatedWith (positive, juce::jlimit (0.0f, 1.0f, (c + 1.0f) * 0.5f));
 }
@@ -4201,7 +4237,9 @@ juce::Colour ParallaxEditor::loudColourFor (float lufs, float referenceOverride)
     else if (scheme == 4) { low = juce::Colour (0xff35e0c2); target = juce::Colour (0xff95bd7c); over = juce::Colour (0xffff9a3c); }   // aurora
     else if (scheme == 5) { low = juce::Colour (0xffffd23c); target = juce::Colour (0xffff8a3c); over = juce::Colour (0xffff3b3b); }   // ember
     else if (scheme == 6) { low = juce::Colour (0xff3a7bff); target = juce::Colour (0xff7fe8ff); over = juce::Colour (0xffff4d4d); }   // ocean
-    else                  { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xffff4fd8); over = juce::Colour (0xffff4d4d); }   // orchid
+    else if (scheme == 7) { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xffff4fd8); over = juce::Colour (0xffff4d4d); }   // orchid
+    else if (scheme == 8) { low = juce::Colour (0xff14c8ff); target = juce::Colour (0xff39ff14); over = juce::Colour (0xfff5ff1f); }   // toxic
+    else                  { low = juce::Colour (0xffbf00ff); target = juce::Colour (0xffff6a00); over = juce::Colour (0xfff5ff1f); }   // voltage
 
     const int targetIndex = juce::jlimit (0, 5, s.loudTarget.load());
     float reference = targetIndex > 0 ? loudTargets[targetIndex] : -14.0f;

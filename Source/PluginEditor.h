@@ -390,6 +390,8 @@ private:
     juce::Slider scopeToneSlider;
     juce::ComboBox scopeToneCyclesBox;
     bool lastToneSelected = false;
+    int lastShownCount = -1, minWidthNow = 1000, minHeightNow = 600;
+    void updateResizeLimits();
     bool toneSelected() const;
 
     // measuring with the mouse: drag on the scope

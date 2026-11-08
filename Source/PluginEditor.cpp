@@ -4,7 +4,7 @@
 
 namespace
 {
-    constexpr const char* pluginVersionText = "v0.9.20";
+    constexpr const char* pluginVersionText = "v0.9.21";
 
     constexpr float minFreq = 20.0f;
     constexpr float maxFreq = 20000.0f;
@@ -108,13 +108,17 @@ namespace
     }
 
     // colour schemes (Classic, Neon, Sunset, Mono): [scheme][tool: analyzer, scope, goniometer][main, second colour]
-    constexpr juce::uint32 schemeTable[5][3][2] =
+    constexpr int numSchemes = 8;
+    constexpr juce::uint32 schemeTable[8][3][2] =
     {
         { { 0xff35e0c2, 0xff35e0c2 }, { 0xff35e0c2, 0xffff9a3c }, { 0xff3aa0ff, 0xff35e0c2 } },     // classic
         { { 0xff3ad0ff, 0xffff4fb8 }, { 0xff3ad0ff, 0xffff4fb8 }, { 0xff3ad0ff, 0xffff4fb8 } },     // neon
         { { 0xffff9a3c, 0xff8a5cff }, { 0xffff9a3c, 0xff8a5cff }, { 0xffff9a3c, 0xff8a5cff } },     // sunset
         { { 0xffe8e8e8, 0xff8a8a8a }, { 0xffe8e8e8, 0xff8a8a8a }, { 0xffffffff, 0xff8a8a8a } },     // mono
-        { { 0xff35e0c2, 0xffff9a3c }, { 0xff35e0c2, 0xffff9a3c }, { 0xff35e0c2, 0xffff9a3c } }      // aurora (green - orange)
+        { { 0xff35e0c2, 0xffff9a3c }, { 0xff35e0c2, 0xffff9a3c }, { 0xff35e0c2, 0xffff9a3c } },     // aurora (green - orange)
+        { { 0xffff5a3c, 0xffffd23c }, { 0xffff5a3c, 0xffffd23c }, { 0xffff5a3c, 0xffffd23c } },     // ember (red - yellow)
+        { { 0xff3a7bff, 0xff7fe8ff }, { 0xff3a7bff, 0xff7fe8ff }, { 0xff3a7bff, 0xff7fe8ff } },     // ocean (blue - ice)
+        { { 0xff8a5cff, 0xffff4fd8 }, { 0xff8a5cff, 0xffff4fd8 }, { 0xff8a5cff, 0xffff4fd8 } }      // orchid (violet - magenta)
     };
 
     constexpr float phaseColumnWidth = 270.0f;
@@ -632,15 +636,6 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeChannelBox.onChange = [this] { audioProcessor.settings.scopeChannel = scopeChannelBox.getSelectedId() - 1; };
     addChildComponent (scopeChannelBox);
 
-    offsetLockButton.setClickingTogglesState (false);
-    offsetLockButton.onClick = [this]
-    {
-        offsetLocked = ! offsetLocked;
-        lastOffsetChange = juce::Time::getMillisecondCounter();       // unlocking starts the ten seconds
-        applyOffsetLock();
-    };
-    addChildComponent (offsetLockButton);
-
     autoAlignButton.setClickingTogglesState (true);
     autoAlignButton.setToggleState (s.scopeAutoAlign.load() != 0, juce::dontSendNotification);
     autoAlignButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff262d36));
@@ -701,9 +696,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     addChildComponent (scopeGainSlider);
 
     scopeOffsetSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    scopeOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
+    scopeOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 84, 18);
     scopeOffsetSlider.setRange (-100.0, 100.0, 0.5);
-    scopeOffsetSlider.setTextValueSuffix (" ms");
+    scopeOffsetSlider.textFromValueFunction = [] (double v) { return "Offset " + juce::String (v, 1) + " ms"; };
+    scopeOffsetSlider.valueFromTextFunction = [] (const juce::String& txt) { return txt.retainCharacters ("-0123456789.").getDoubleValue(); };
     scopeOffsetSlider.setDoubleClickReturnValue (true, 0.0);
     scopeOffsetSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.25f));
     scopeOffsetSlider.setColour (juce::Slider::trackColourId, juce::Colours::white.withAlpha (0.85f));
@@ -714,7 +710,6 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeOffsetSlider.onValueChange = [this]
     {
         audioProcessor.settings.scopeOffsetMs = (float) scopeOffsetSlider.getValue();
-        lastOffsetChange = juce::Time::getMillisecondCounter();
     };
     addChildComponent (scopeOffsetSlider);
 
@@ -723,7 +718,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeSchemeBox.addItem ("Sunset (orange - purple)", 3);
     scopeSchemeBox.addItem ("Mono (white - grey)", 4);
     scopeSchemeBox.addItem ("Aurora (green - orange)", 5);
-    scopeSchemeBox.setSelectedId (juce::jlimit (0, 4, s.scopeScheme.load()) + 1, juce::dontSendNotification);
+    scopeSchemeBox.addItem ("Ember (red - yellow)", 6);
+    scopeSchemeBox.addItem ("Ocean (blue - ice)", 7);
+    scopeSchemeBox.addItem ("Orchid (violet - magenta)", 8);
+    scopeSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.scopeScheme.load()) + 1, juce::dontSendNotification);
     scopeSchemeBox.onChange = [this] { audioProcessor.settings.scopeScheme = scopeSchemeBox.getSelectedId() - 1; scopeTintValid = false; };
     addChildComponent (scopeSchemeBox);
 
@@ -772,7 +770,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     gonioSchemeBox.addItem ("Sunset (orange - purple)", 3);
     gonioSchemeBox.addItem ("Mono (white - grey)", 4);
     gonioSchemeBox.addItem ("Aurora (green - orange)", 5);
-    gonioSchemeBox.setSelectedId (juce::jlimit (0, 4, s.gonioScheme.load()) + 1, juce::dontSendNotification);
+    gonioSchemeBox.addItem ("Ember (red - yellow)", 6);
+    gonioSchemeBox.addItem ("Ocean (blue - ice)", 7);
+    gonioSchemeBox.addItem ("Orchid (violet - magenta)", 8);
+    gonioSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.gonioScheme.load()) + 1, juce::dontSendNotification);
     gonioSchemeBox.onChange = [this] { audioProcessor.settings.gonioScheme = gonioSchemeBox.getSelectedId() - 1; };
     addChildComponent (gonioSchemeBox);
 
@@ -807,7 +808,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     corrSchemeBox.addItem ("Sunset (purple - orange)", 3);
     corrSchemeBox.addItem ("Mono (grey - white)", 4);
     corrSchemeBox.addItem ("Aurora (orange - green)", 5);
-    corrSchemeBox.setSelectedId (juce::jlimit (0, 4, s.corrScheme.load()) + 1, juce::dontSendNotification);
+    corrSchemeBox.addItem ("Ember (yellow - red)", 6);
+    corrSchemeBox.addItem ("Ocean (ice - blue)", 7);
+    corrSchemeBox.addItem ("Orchid (magenta - violet)", 8);
+    corrSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.corrScheme.load()) + 1, juce::dontSendNotification);
     corrSchemeBox.onChange = [this] { audioProcessor.settings.corrScheme = corrSchemeBox.getSelectedId() - 1; };
     addChildComponent (corrSchemeBox);
 
@@ -899,15 +903,18 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     anaSchemeBox.addItem ("Sunset (orange - purple)", 3);
     anaSchemeBox.addItem ("Mono (white - grey)", 4);
     anaSchemeBox.addItem ("Aurora (green - orange)", 5);
-    anaSchemeBox.addItem ("Custom", 6);
-    anaSchemeBox.setSelectedId (juce::jlimit (0, 5, s.anaScheme.load()) + 1, juce::dontSendNotification);
+    anaSchemeBox.addItem ("Ember (red - yellow)", 6);
+    anaSchemeBox.addItem ("Ocean (blue - ice)", 7);
+    anaSchemeBox.addItem ("Orchid (violet - magenta)", 8);
+    anaSchemeBox.addItem ("Custom", 9);
+    anaSchemeBox.setSelectedId (juce::jlimit (0, numSchemes, s.anaScheme.load()) + 1, juce::dontSendNotification);
     anaSchemeBox.onChange = [this] { audioProcessor.settings.anaScheme = anaSchemeBox.getSelectedId() - 1; };
     addChildComponent (anaSchemeBox);
     swatchesAna.onPick = [this] (juce::Colour c)
     {
         audioProcessor.settings.anaColour = c.getARGB();
-        audioProcessor.settings.anaScheme = 5;
-        anaSchemeBox.setSelectedId (6, juce::dontSendNotification);
+        audioProcessor.settings.anaScheme = numSchemes;
+        anaSchemeBox.setSelectedId (numSchemes + 1, juce::dontSendNotification);
     };
     addChildComponent (swatchesAna);
 
@@ -937,7 +944,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     loudSchemeBox.addItem ("Sunset (purple - orange - red)", 3);
     loudSchemeBox.addItem ("Mono (grey - white - red)", 4);
     loudSchemeBox.addItem ("Aurora (green - orange)", 5);
-    loudSchemeBox.setSelectedId (juce::jlimit (0, 4, s.loudScheme.load()) + 1, juce::dontSendNotification);
+    loudSchemeBox.addItem ("Ember (yellow - orange - red)", 6);
+    loudSchemeBox.addItem ("Ocean (blue - ice - red)", 7);
+    loudSchemeBox.addItem ("Orchid (violet - magenta - red)", 8);
+    loudSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.loudScheme.load()) + 1, juce::dontSendNotification);
     loudSchemeBox.onChange = [this] { audioProcessor.settings.loudScheme = loudSchemeBox.getSelectedId() - 1; };
     addChildComponent (loudSchemeBox);
 
@@ -1090,9 +1100,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
         addChildComponent (barWindowBox);
 
         barGainSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-        barGainSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 58, 18);
+        barGainSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 76, 18);
         barGainSlider.setRange (-36.0, 36.0, 0.1);
-        barGainSlider.setTextValueSuffix (" dB");
+        barGainSlider.textFromValueFunction = [] (double v) { return "Gain " + juce::String (v, 1) + " dB"; };
+    barGainSlider.valueFromTextFunction = [] (const juce::String& txt) { return txt.retainCharacters ("-0123456789.").getDoubleValue(); };
         barGainSlider.setDoubleClickReturnValue (true, -3.0);
         barGainSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.25f));
         barGainSlider.setColour (juce::Slider::trackColourId, juce::Colours::white.withAlpha (0.85f));
@@ -1113,11 +1124,10 @@ ParallaxEditor::ParallaxEditor (ParallaxProcessor& p)
     scopeGlowSlider.setTooltip ("Soft glow around the line, like the phosphor of an old oscilloscope (double-click: off)");
     scopeSaveImageButton.setTooltip ("Saves the scope as a high-resolution PNG image");
     scopeChannelBox.setTooltip ("What the scope draws: the left side, the right side, the mono sum (what a phone or club sub plays), or both");
-    autoAlignButton.setTooltip ("Measures the delay between the beat and the start of the kick and corrects it by itself, so the kick starts exactly on the beat. The offset below is then only needed when a lot of plugin latency is added");
-    offsetLockButton.setTooltip ("Stops the offset from moving by accident. It locks itself ten seconds after the last change");
+    autoAlignButton.setTooltip ("Experimental. Tries to measure the delay of the kick by itself. With breaks and kicks off the grid it can be wrong, so it is off by default. The Offset slider on the scope bar always works");
     scopeGainSlider.setTooltip ("Makes the picture bigger or smaller. It only changes what you see, never the sound (double-click: back to -3 dB)");
     scopeClipBox.setTooltip ("Red marks where the sound goes above 0 dBFS (it would distort in a 16 or 24-bit export)");
-    scopeOffsetSlider.setTooltip ("Moves the picture in time (only with beat sync), to line up the kick and the bass");
+    scopeOffsetSlider.setTooltip ("Moves the picture in time (only with beat sync), to line up the kick and the bass. Double-click: back to 0");
     scopeTriggerBox.setTooltip ("What keeps the picture still: the beat grid, a zero crossing, or nothing");
     swatchesScopeA.setTooltip ("Color of the input signal (the bass)");
     swatchesScopeB.setTooltip ("Color of the sidechain signal (the kick)");
@@ -1197,37 +1207,37 @@ void ParallaxEditor::rebuildFft (int newSize)
 juce::Colour ParallaxEditor::analyzerColour() const
 {
     const int scheme = audioProcessor.settings.anaScheme.load();
-    return scheme < 5 ? juce::Colour (schemeTable[juce::jlimit (0, 4, scheme)][0][0]) : juce::Colour (audioProcessor.settings.anaColour.load());
+    return scheme < numSchemes ? juce::Colour (schemeTable[juce::jlimit (0, numSchemes - 1, scheme)][0][0]) : juce::Colour (audioProcessor.settings.anaColour.load());
 }
 
 juce::Colour ParallaxEditor::analyzerAccentColour() const
 {
     const int scheme = audioProcessor.settings.anaScheme.load();
-    return scheme < 5 ? juce::Colour (schemeTable[juce::jlimit (0, 4, scheme)][0][1]) : analyzerColour();
+    return scheme < numSchemes ? juce::Colour (schemeTable[juce::jlimit (0, numSchemes - 1, scheme)][0][1]) : analyzerColour();
 }
 
 juce::Colour ParallaxEditor::scopeInputColour() const
 {
     const int scheme = audioProcessor.settings.scopeScheme.load();
-    return juce::Colour (schemeTable[juce::jlimit (0, 4, scheme)][1][0]);
+    return juce::Colour (schemeTable[juce::jlimit (0, numSchemes - 1, scheme)][1][0]);
 }
 
 juce::Colour ParallaxEditor::scopeSideColour() const
 {
     const int scheme = audioProcessor.settings.scopeScheme.load();
-    return juce::Colour (schemeTable[juce::jlimit (0, 4, scheme)][1][1]);
+    return juce::Colour (schemeTable[juce::jlimit (0, numSchemes - 1, scheme)][1][1]);
 }
 
 juce::Colour ParallaxEditor::gonioMainColour() const
 {
     const int scheme = audioProcessor.settings.gonioScheme.load();
-    return juce::Colour (schemeTable[juce::jlimit (0, 4, scheme)][2][0]);
+    return juce::Colour (schemeTable[juce::jlimit (0, numSchemes - 1, scheme)][2][0]);
 }
 
 juce::Colour ParallaxEditor::gonioAccentColour() const
 {
     const int scheme = audioProcessor.settings.gonioScheme.load();
-    return juce::Colour (schemeTable[juce::jlimit (0, 4, scheme)][2][1]);
+    return juce::Colour (schemeTable[juce::jlimit (0, numSchemes - 1, scheme)][2][1]);
 }
 
 void ParallaxEditor::enforceScopeColours()
@@ -1306,13 +1316,13 @@ void ParallaxEditor::syncControlsFromSettings()
     gonioStyleBox.setSelectedId (juce::jlimit (0, 2, s.gonioStyle.load()) + 1, quiet);
     gonioViewBox.setSelectedId (juce::jlimit (0, 2, s.gonioView.load()) + 1, quiet);
     gonioPersistBox.setSelectedId (juce::jlimit (0, 2, s.gonioPersist.load()) + 1, quiet);
-    gonioSchemeBox.setSelectedId (juce::jlimit (0, 4, s.gonioScheme.load()) + 1, quiet);
-    anaSchemeBox.setSelectedId (juce::jlimit (0, 5, s.anaScheme.load()) + 1, quiet);
-    scopeSchemeBox.setSelectedId (juce::jlimit (0, 4, s.scopeScheme.load()) + 1, quiet);
+    gonioSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.gonioScheme.load()) + 1, quiet);
+    anaSchemeBox.setSelectedId (juce::jlimit (0, numSchemes, s.anaScheme.load()) + 1, quiet);
+    scopeSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.scopeScheme.load()) + 1, quiet);
     gonioGainBox.setSelectedId (juce::jlimit (0, 4, s.gonioGain.load()) + 1, quiet);
     swatchesGonio.setSelectedFromColour (juce::Colour (s.gonioColour.load()));
     corrSpeedBox.setSelectedId (juce::jlimit (0, 2, s.corrSpeed.load()) + 1, quiet);
-    corrSchemeBox.setSelectedId (juce::jlimit (0, 4, s.corrScheme.load()) + 1, quiet);
+    corrSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.corrScheme.load()) + 1, quiet);
     swatchesCorrNeg.setSelectedFromColour (juce::Colour (s.corrColourNeg.load()));
     swatchesCorrPos.setSelectedFromColour (juce::Colour (s.corrColourPos.load()));
 
@@ -1327,7 +1337,7 @@ void ParallaxEditor::syncControlsFromSettings()
 
     loudTargetBox.setSelectedId (juce::jlimit (0, 5, s.loudTarget.load()) + 1, quiet);
     loudRangeBox.setSelectedId (juce::jlimit (0, 2, s.loudRange.load()) + 1, quiet);
-    loudSchemeBox.setSelectedId (juce::jlimit (0, 4, s.loudScheme.load()) + 1, quiet);
+    loudSchemeBox.setSelectedId (juce::jlimit (0, numSchemes - 1, s.loudScheme.load()) + 1, quiet);
     swatchesLoudLow.setSelectedFromColour (juce::Colour (s.loudColourLow.load()));
     swatchesLoudTarget.setSelectedFromColour (juce::Colour (s.loudColourTarget.load()));
     swatchesLoudOver.setSelectedFromColour (juce::Colour (s.loudColourOver.load()));
@@ -1511,7 +1521,7 @@ void ParallaxEditor::updatePanelVisibility()
           open && panelPage == 1);
 
     show ({ &scopeToneSlider, &scopeToneCyclesBox }, open && panelPage == 2 && toneSelected());
-    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &scopeOffsetSlider, &offsetLockButton, &autoAlignButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSchemeBox, &scopeSaveImageButton }, open && panelPage == 2);
+    show ({ &scopeTriggerBox, &scopeTimeBox, &scopeFilterBox, &scopeChannelBox, &scopeGainSlider, &scopeClipBox, &autoAlignButton, &thicknessSlider, &scopeGlowSlider, &scopeColourModeBox, &scopeSchemeBox, &scopeSaveImageButton }, open && panelPage == 2);
 
     show ({ &gonioStyleBox, &gonioGainBox, &gonioViewBox, &gonioPersistBox, &gonioSchemeBox },
           open && panelPage == 3);
@@ -1906,15 +1916,8 @@ void ParallaxEditor::resized()
         scopeGainSlider.setBounds (col.removeFromTop (22));
         col.removeFromTop (8);
 
-        label (col, 2, "Extra offset (only for a lot of plugin latency)");
-        {
-            auto row = col.removeFromTop (22);
-            offsetLockButton.setBounds (row.removeFromRight (58));
-            row.removeFromRight (4);
-            autoAlignButton.setBounds (row.removeFromRight (46));
-            row.removeFromRight (4);
-            scopeOffsetSlider.setBounds (row);
-        }
+        label (col, 2, "Auto-align (experimental; the Offset slider is on the scope bar)");
+        autoAlignButton.setBounds (col.removeFromTop (22).removeFromLeft (60));
         col.removeFromTop (8);
 
         {
@@ -2171,7 +2174,7 @@ void ParallaxEditor::updateScopeBar()
     const bool covered = wanted && settingsButton.getToggleState() && panelBounds.toFloat().intersects (bar);
     const bool visible = wanted && ! covered;
 
-    juce::Component* all[] = { &barLeft, &barRight, &barMono, &barStereo, &barDelta, &barWindowBox, &barGainSlider };
+    juce::Component* all[] = { &barLeft, &barRight, &barMono, &barStereo, &barDelta, &barWindowBox, &barGainSlider, &scopeOffsetSlider };
 
     if (! wanted)
     {
@@ -2188,14 +2191,20 @@ void ParallaxEditor::updateScopeBar()
     barStereo.setBounds (place.removeFromLeft (44)); place.removeFromLeft (10);
     barDelta.setBounds (place.removeFromLeft (46));  place.removeFromLeft (10);
     barWindowBox.setBounds (place.removeFromLeft (118)); place.removeFromLeft (10);
-    barGainSlider.setBounds (place.removeFromLeft (juce::jmin (190, place.getWidth())));
+    const int each = (place.getWidth() - 8) / 2;
+    const bool bothFit = each >= 120;
+    barGainSlider.setBounds (place.removeFromLeft (bothFit ? juce::jmin (190, each) : juce::jmin (190, place.getWidth())));
+    place.removeFromLeft (8);
+    scopeOffsetSlider.setBounds (place.removeFromLeft (juce::jmin (190, place.getWidth())));
 
-    const bool gainFits = barGainSlider.getWidth() >= 100;
+    const bool gainFits = barGainSlider.getWidth() >= 120;
+    const bool offsetFits = scopeOffsetSlider.getWidth() >= 120;
 
     for (auto* comp : all)
         comp->setVisible (visible);
 
     barGainSlider.setVisible (visible && gainFits);
+    scopeOffsetSlider.setVisible (visible && offsetFits);
     syncScopeBar();
 }
 
@@ -2219,6 +2228,9 @@ void ParallaxEditor::syncScopeBar()
 
     if (! barGainSlider.isMouseButtonDown() && std::abs (barGainSlider.getValue() - (double) s.scopeGainDb.load()) > 0.05)
         barGainSlider.setValue ((double) s.scopeGainDb.load(), juce::dontSendNotification);
+
+    if (! scopeOffsetSlider.isMouseButtonDown() && std::abs (scopeOffsetSlider.getValue() - (double) s.scopeOffsetMs.load()) > 0.05)
+        scopeOffsetSlider.setValue ((double) s.scopeOffsetMs.load(), juce::dontSendNotification);
 }
 
 // ---- settings in a file (to move a setup between computers or to share it)
@@ -2274,12 +2286,6 @@ void ParallaxEditor::importSettings()
         safeThis->resized();
         safeThis->repaint();
     });
-}
-
-void ParallaxEditor::applyOffsetLock()
-{
-    scopeOffsetSlider.setEnabled (! offsetLocked);
-    offsetLockButton.setButtonText (offsetLocked ? "Locked" : "Lock");
 }
 
 // ---------------------------------------------------------------- mouse
@@ -4104,11 +4110,6 @@ void ParallaxEditor::timerCallback()
     }
 
     // the offset padlock closes by itself ten seconds after the last change
-    if (! offsetLocked && lastOffsetChange != 0 && juce::Time::getMillisecondCounter() - lastOffsetChange > 10000u)
-    {
-        offsetLocked = true;
-        applyOffsetLock();
-    }
 
     // ---- goniometer and correlation
     if (settings.showPhase.load())
@@ -4152,7 +4153,7 @@ void ParallaxEditor::timerCallback()
 juce::Colour ParallaxEditor::corrColourFor (float c) const
 {
     const auto& s = audioProcessor.settings;
-    const int scheme = juce::jlimit (0, 4, s.corrScheme.load());
+    const int scheme = juce::jlimit (0, numSchemes - 1, s.corrScheme.load());
 
     if (scheme == 0)
         return correlationColour (c);
@@ -4162,7 +4163,10 @@ juce::Colour ParallaxEditor::corrColourFor (float c) const
     if (scheme == 1)      { negative = juce::Colour (0xffff4fb8); positive = juce::Colour (0xff3ad0ff); }   // neon
     else if (scheme == 2) { negative = juce::Colour (0xff8a5cff); positive = juce::Colour (0xffff9a3c); }   // sunset
     else if (scheme == 3) { negative = juce::Colour (0xff9a9a9a); positive = juce::Colour (0xffffffff); }   // mono
-    else                  { negative = juce::Colour (0xffff9a3c); positive = juce::Colour (0xff35e0c2); }   // aurora
+    else if (scheme == 4) { negative = juce::Colour (0xffff9a3c); positive = juce::Colour (0xff35e0c2); }   // aurora
+    else if (scheme == 5) { negative = juce::Colour (0xffffd23c); positive = juce::Colour (0xffff4d2e); }   // ember
+    else if (scheme == 6) { negative = juce::Colour (0xff7fe8ff); positive = juce::Colour (0xff3a7bff); }   // ocean
+    else                  { negative = juce::Colour (0xffff4fd8); positive = juce::Colour (0xff8a5cff); }   // orchid
 
     return negative.interpolatedWith (positive, juce::jlimit (0.0f, 1.0f, (c + 1.0f) * 0.5f));
 }
@@ -4186,7 +4190,7 @@ void ParallaxEditor::updateLoudnessControls()
 juce::Colour ParallaxEditor::loudColourFor (float lufs, float referenceOverride) const
 {
     const auto& s = audioProcessor.settings;
-    const int scheme = juce::jlimit (0, 4, s.loudScheme.load());
+    const int scheme = juce::jlimit (0, numSchemes - 1, s.loudScheme.load());
 
     juce::Colour low, target, over;
 
@@ -4194,7 +4198,10 @@ juce::Colour ParallaxEditor::loudColourFor (float lufs, float referenceOverride)
     else if (scheme == 1) { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xff3ad0ff); over = juce::Colour (0xffff4fb8); }   // neon
     else if (scheme == 2) { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xffff9a3c); over = juce::Colour (0xffff3b3b); }   // sunset
     else if (scheme == 3) { low = juce::Colour (0xff6a6a6a); target = juce::Colour (0xffffffff); over = juce::Colour (0xffff4d4d); }   // mono
-    else                  { low = juce::Colour (0xff35e0c2); target = juce::Colour (0xff95bd7c); over = juce::Colour (0xffff9a3c); }   // aurora
+    else if (scheme == 4) { low = juce::Colour (0xff35e0c2); target = juce::Colour (0xff95bd7c); over = juce::Colour (0xffff9a3c); }   // aurora
+    else if (scheme == 5) { low = juce::Colour (0xffffd23c); target = juce::Colour (0xffff8a3c); over = juce::Colour (0xffff3b3b); }   // ember
+    else if (scheme == 6) { low = juce::Colour (0xff3a7bff); target = juce::Colour (0xff7fe8ff); over = juce::Colour (0xffff4d4d); }   // ocean
+    else                  { low = juce::Colour (0xff8a5cff); target = juce::Colour (0xffff4fd8); over = juce::Colour (0xffff4d4d); }   // orchid
 
     const int targetIndex = juce::jlimit (0, 5, s.loudTarget.load());
     float reference = targetIndex > 0 ? loudTargets[targetIndex] : -14.0f;

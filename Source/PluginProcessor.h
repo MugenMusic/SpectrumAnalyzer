@@ -185,7 +185,7 @@ public:
         std::atomic<int>      tilt            { 1 };            // 0 = flat, 1 = 3 dB/oct, 2 = 4.5 dB/oct
 
         // spectrum analyzer (curve)
-        std::atomic<int>      anaSmoothing    { 1 };            // 0 = off, 1 = 1/12 octave, 2 = 1/6 octave, 3 = 1/3 octave
+        std::atomic<int>      anaSmoothing    { 0 };            // 0 = off, 1 = 1/12 octave, 2 = 1/6 octave, 3 = 1/3 octave
         std::atomic<int>      anaPeak         { 1 };            // 0 = off, 1 = medium fall, 2 = hold for ever (double-click resets), 3 = fast fall, 4 = slow fall
         std::atomic<int>      anaFill         { 1 };            // 0 = line only, 1 = filled under the curve
         std::atomic<uint32_t> anaColour       { 0xff35e0c2 };
@@ -215,7 +215,7 @@ public:
         std::atomic<int>      scopeChannel    { 2 };            // scope: 0 left, 1 right, 2 mono, 3 L/R in two lanes, 4 L/R in one lane
         std::atomic<int>      scopeTint       { 0 };            // scope: 1 = colour of the wave follows its frequency content
         std::atomic<float>    scopeGlow       { 0.0f };         // scope: phosphor-style glow, 0 ... 1
-        std::atomic<int>      scopeAutoAlign  { 1 };            // scope: 1 = measure the delay of the kick and line it up with the beat
+        std::atomic<int>      scopeAutoAlign  { 0 };            // scope: 1 = measure the delay of the kick and line it up with the beat
         std::atomic<int>      scopeDelta      { 0 };            // scope: 1 = draw input minus sidechain
         std::atomic<float>    scopeToneHz     { 55.0f };        // scope window by tone: frequency
         std::atomic<int>      scopeToneCycles { 1 };            // scope window by tone: 0 = x1, 1 = x2, 2 = x4 cycles

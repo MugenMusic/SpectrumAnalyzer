@@ -405,7 +405,6 @@ private:
     void exportSettings();
     void importSettings();
 
-    bool offsetLocked = false;
     float autoOffsetMs = 0.0f;               // measured: fraction of a beat the kick is late (negative = the picture moves left)
     double autoBeatShift = 0.0;              // whole beats: the first kick after play becomes the start of the picture
     bool autoOffsetValid = false;
@@ -418,8 +417,6 @@ private:
     int autoSourceRing (int64_t nowAbs, double fs, bool sideActive) const;
     bool findFirstKick (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive, double quarters, double bpm);
     void estimateKickDelay (int64_t nowAbs, double nowPpq, double samplesPerQuarter, double fs, bool sideActive, double bpm);
-    juce::uint32 lastOffsetChange = 0;
-    void applyOffsetLock();
     bool scopeLimited = false;
 
     // spectrum analyzer: smoothed curve and peak line (dB per point, log-spaced frequencies)
@@ -500,7 +497,7 @@ private:
               swatchesCorrNeg, swatchesCorrPos, swatchesAna, swatchesLoudLow, swatchesLoudTarget, swatchesLoudOver;
     juce::Slider thicknessSlider, thicknessSliderB, scopeOffsetSlider, scopeGainSlider, scopeGlowSlider;
     CardGear gearAnalyzer, gearSpectro, gearScope, gearPhase, gearCorrelation, gearLoudness;
-    juce::TextButton offsetLockButton { "Lock" }, autoAlignButton { "Auto" }, scopeSaveImageButton { "Save PNG..." };
+    juce::TextButton autoAlignButton { "Auto" }, scopeSaveImageButton { "Save PNG..." };
     juce::TextButton anaRefSaveButton { "Save curve" }, anaRefClearButton { "Clear" }, anaAvgResetButton { "Restart average" };
     juce::Rectangle<int> panelBounds, scopeHintRect, colourMapPreviewRect;
     struct PanelLabel { juce::String text; juce::Rectangle<int> rect; int page; };
